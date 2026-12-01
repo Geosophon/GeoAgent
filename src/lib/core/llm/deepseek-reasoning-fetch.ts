@@ -14,8 +14,8 @@
  * 2. 后续请求遇到匹配签名的 assistant 消息时，把缓存的 `reasoning_content`
  *    注入回去。
  *
- * 仅对 URL 含 `deepseek` 的端点启用注入，避免把非标准字段发给严格校验的
- * OpenAI 兼容服务。
+ * 仅对 DeepSeek 端点（URL 或 model 名含 deepseek，代理/网关也能识别）
+ * 启用注入，避免把非标准字段发给严格校验的 OpenAI 兼容服务。
  */
 
 /** assistant 消息签名 -> 该消息对应的 reasoning_content。 */
@@ -87,9 +87,15 @@ function assistantSignature(message: Record<string, unknown>): string {
   return '';
 }
 
-/** 判断该请求 URL 是否指向 DeepSeek 端点（唯一需要回传 reasoning_content 的端点）。 */
-function isDeepSeekEndpoint(url: string): boolean {
-  return /deepseek/i.test(url);
+/**
+ * 判断该请求是否发往 DeepSeek（唯一需要回传 reasoning_content 的端点）。
+ * 自定义 baseUrl 常常是代理/网关，域名里不一定带 "deepseek"，
+ * 因此同时检查 URL 与请求体里的 model 名。
+ */
+function isDeepSeekTarget(url: string, body: Record<string, unknown> | null): boolean {
+  if (/deepseek/i.test(url)) return true;
+  const model = typeof body?.['model'] === 'string' ? body['model'] : '';
+  return /deepseek/i.test(model);
 }
 
 /** 跨 SSE 事件的流式累加器：reasoning 与 finish_reason 分属不同事件，必须累计。 */
@@ -202,10 +208,7 @@ export function withDeepSeekReasoningPassback(
 ): typeof fetch {
   return async function deepSeekReasoningFetch(input, init) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const isChat =
-      init?.method === 'POST' &&
-      /\/chat\/completions/.test(url) &&
-      isDeepSeekEndpoint(url);
+    const isChat = init?.method === 'POST' && /\/chat\/completions/.test(url);
     if (!isChat) return baseFetch(input, init);
 
     const bodyText = typeof init?.body === 'string' ? init.body : '';
@@ -214,6 +217,7 @@ export function withDeepSeekReasoningPassback(
     if (bodyText) {
       try {
         const body = JSON.parse(bodyText) as Record<string, unknown>;
+        if (!isDeepSeekTarget(url, body)) return baseFetch(input, init);
         const injected = injectReasoningIntoBody(body);
         requestInit = { ...init, body: JSON.stringify(injected) };
       } catch {

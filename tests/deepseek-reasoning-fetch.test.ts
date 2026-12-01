@@ -111,6 +111,39 @@ describe('withDeepSeekReasoningPassback', () => {
     expect(messages[0]['reasoning_content']).toBe('先查图层再画缓冲区');
   });
 
+  it('enables passback for deepseek model names behind generic proxies', async () => {
+    clearDeepSeekReasoningCacheForTest();
+    let capturedBody: unknown;
+    const wrapped = withDeepSeekReasoningPassback((async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body));
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          const event = (p: unknown) => controller.enqueue(encoder.encode('data: ' + JSON.stringify(p) + '\n\n'));
+          event({ choices: [{ delta: { reasoning_content: '代理链路也注入' } }] });
+          event({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch);
+
+    const proxyChat = 'https://gateway.example.com/v1/chat/completions';
+    await wrapped(proxyChat, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-chat', messages: [] }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await wrapped(proxyChat, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-chat', messages: [{ role: 'assistant', content: 'ok' }] }),
+    });
+    const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
+    expect(messages[0]['reasoning_content']).toBe('代理链路也注入');
+  });
+
   it('passes through non-chat or non-deepseek requests untouched', async () => {
     clearDeepSeekReasoningCacheForTest();
     const seenUrls: string[] = [];
