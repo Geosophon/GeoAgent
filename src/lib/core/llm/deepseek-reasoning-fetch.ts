@@ -21,11 +21,15 @@
 /** assistant 消息签名 -> 该消息对应的 reasoning_content。 */
 const reasoningCache = new Map<string, string>();
 
+/** 最近一次流式响应产生的 reasoning_content；签名未命中时的兜底注入来源。 */
+let latestReasoning = '';
+
 /** 缓存容量上限，超出时丢弃最早的条目，防止长会话内存膨胀。 */
 const MAX_CACHE_ENTRIES = 128;
 
 /** 记录一条 reasoning_content；同签名覆盖，容量超限时丢弃最早条目。 */
 function rememberReasoning(signature: string, reasoning: string): void {
+  if (reasoning) latestReasoning = reasoning;
   if (!reasoning || !signature) return;
   if (reasoningCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = reasoningCache.keys().next().value;
@@ -47,11 +51,20 @@ function normalizeToolCalls(calls: unknown): NormalizedToolCall[] {
     .filter((call): call is Record<string, unknown> => !!call && typeof call === 'object')
     .map((call) => {
       const fn = call['function'] as Record<string, unknown> | undefined;
+      const rawArguments = typeof fn?.['arguments'] === 'string' ? fn['arguments'] : '';
+      // arguments 在流式侧是模型原文、请求侧是 SDK 重新序列化的结果，
+      // 空格/键序可能有差异；统一 parse 后再 stringify 消除格式差异。
+      let canonicalArguments = rawArguments;
+      try {
+        canonicalArguments = JSON.stringify(JSON.parse(rawArguments || 'null'));
+      } catch {
+        // 解析失败保留原文，退化为字符串比较。
+      }
       return {
         id: typeof call['id'] === 'string' ? call['id'] : '',
         function: {
           name: typeof fn?.['name'] === 'string' ? fn['name'] : '',
-          arguments: typeof fn?.['arguments'] === 'string' ? fn['arguments'] : '',
+          arguments: canonicalArguments,
         },
       };
     });
@@ -141,7 +154,11 @@ function settleSseAccumulator(acc: SseAccumulator): { reasoning: string; content
   return { reasoning: acc.reasoning, content: acc.content, toolCalls: normalizedCalls };
 }
 
-/** 包装后的请求体注入：为匹配缓存的 assistant 消息补上 reasoning_content。 */
+/**
+ * 包装后的请求体注入：优先按签名精确匹配缓存的 assistant 消息；
+ * 未命中时兜底注入到最后一条 assistant 消息（串行工具循环里 DeepSeek
+ * 要求的就是紧邻上一轮的 reasoning_content）。
+ */
 function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, unknown> {
   const messages = body['messages'];
   if (!Array.isArray(messages)) return body;
@@ -157,6 +174,19 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
       record['reasoning_content'] = reasoning;
       changed = true;
     }
+  }
+  if (changed) return body;
+  // 兜底：找最后一条缺 reasoning_content 的 assistant 消息，注入最近一轮思考。
+  if (!latestReasoning) return body;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || typeof message !== 'object') continue;
+    const record = message as Record<string, unknown>;
+    if (record['role'] !== 'assistant') continue;
+    if (record['reasoning_content'] !== undefined) break; // 已有则不动。
+    record['reasoning_content'] = latestReasoning;
+    changed = true;
+    break;
   }
   return changed ? body : body;
 }
@@ -254,7 +284,8 @@ export const __testables = {
   rememberReasoning,
 };
 
-/** 仅供测试：清空 reasoning 缓存。 */
+/** 仅供测试：清空 reasoning 缓存与最新缓存。 */
 export function clearDeepSeekReasoningCacheForTest(): void {
   reasoningCache.clear();
+  latestReasoning = '';
 }

@@ -80,7 +80,7 @@ describe('withDeepSeekReasoningPassback', () => {
     expect(assistant?.['reasoning_content']).toBe('先查图层再画缓冲区');
   });
 
-  it('does not inject into non-matching assistant messages', async () => {
+  it('falls back to injecting latest reasoning when signature misses', async () => {
     clearDeepSeekReasoningCacheForTest();
     let capturedBody: unknown;
     const wrapped = withDeepSeekReasoningPassback((async (_input, init) => {
@@ -107,7 +107,8 @@ describe('withDeepSeekReasoningPassback', () => {
     });
 
     const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
-    expect(messages[0]['reasoning_content']).toBeUndefined();
+    // 签名未命中，但兜底逻辑会把最近一轮 reasoning 注入最后一条 assistant。
+    expect(messages[0]['reasoning_content']).toBe('先查图层再画缓冲区');
   });
 
   it('passes through non-chat or non-deepseek requests untouched', async () => {

@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import {
+  __testables,
+  clearDeepSeekReasoningCacheForTest,
+  withDeepSeekReasoningPassback,
+} from '../src/lib/core/llm/deepseek-reasoning-fetch';
+
+describe('fallback injection', () => {
+  it('injects latest reasoning into the last assistant message when signature misses', async () => {
+    clearDeepSeekReasoningCacheForTest();
+    const { createSseAccumulator, feedSseEvent, settleSseAccumulator, rememberReasoning } = __testables;
+    const acc = createSseAccumulator();
+    // 模拟：思考文本与 finish 在不同事件；arguments 带空格（签名会 miss）。
+    feedSseEvent(acc, 'data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: '先搜索再标注' } }]}));
+    feedSseEvent(acc, 'data: ' + JSON.stringify({
+      choices: [{
+        delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'add_marker', arguments: '{ "name": "武汉工程大学" }' } }] },
+        finish_reason: 'tool_calls',
+      }],
+    }));
+    const settled = settleSseAccumulator(acc);
+    expect(settled?.reasoning).toBe('先搜索再标注');
+    const signature = JSON.stringify(['tools', settled!.toolCalls]);
+
+    // 请求侧：SDK 重新序列化后的 arguments 无空格 -> 签名不同 -> 应走兜底。
+    const body = {
+      messages: [
+        { role: 'user', content: '定位到武汉工程大学武昌校区' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'add_marker', arguments: '{"name":"武汉工程大学"}' } }] },
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' },
+      ],
+    };
+    rememberReasoning(signature, settled!.reasoning);
+    const injected = __testables.injectReasoningIntoBody(structuredClone(body)) as typeof body;
+    const assistant = injected.messages.find((m) => m.role === 'assistant') as Record<string, unknown>;
+    expect(assistant['reasoning_content']).toBe('先搜索再标注');
+  });
+
+  it('exact signature match wins over fallback', () => {
+    clearDeepSeekReasoningCacheForTest();
+    const { rememberReasoning, injectReasoningIntoBody } = __testables;
+    rememberReasoning(JSON.stringify(['text', '精确匹配']), '签名推理');
+    rememberReasoning(JSON.stringify(['text', '其它内容']), '最新推理');
+    const body = { messages: [{ role: 'assistant', content: '精确匹配' }] };
+    const injected = injectReasoningIntoBody(structuredClone(body)) as typeof body;
+    expect((injected.messages[0] as Record<string, unknown>)['reasoning_content']).toBe('签名推理');
+  });
+
+  it('wrapper passes injected reasoning through a real fetch round-trip', async () => {
+    clearDeepSeekReasoningCacheForTest();
+    let capturedBody: unknown;
+    const wrapped = withDeepSeekReasoningPassback((async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body));
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          const event = (p: unknown) => controller.enqueue(encoder.encode('data: ' + JSON.stringify(p) + '\n\n'));
+          event({ choices: [{ delta: { reasoning_content: '兜底验证' } }] });
+          event({ choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }] });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch);
+
+    await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ messages: [] }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({
+        messages: [
+          { role: 'assistant', content: 'done' },
+          { role: 'user', content: '继续' },
+        ],
+      }),
+    });
+    const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
+    expect(messages[0]['reasoning_content']).toBe('兜底验证');
+  });
+});
