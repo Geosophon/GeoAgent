@@ -8,6 +8,7 @@ import type { GeoAgentLocale } from '../i18n';
 import type { GeoAgentMapEngine } from './tools/geoagent-tools';
 import type { EarthEngineOptions } from './earth-engine/earth-engine';
 import type { PlaceSearchOptions } from './geocoding/place-search';
+import type { RoutePlanOptions } from './routing/route-plan';
 
 /** 支持的 provider 标识：OpenAI 兼容端点与 Anthropic 兼容端点。 */
 export type GeoAgentProviderId =
@@ -192,6 +193,12 @@ export interface GeoAgentControlOptions {
    * 搜索优先走天地图；两级地理编码都无结果时由 LLM 用自身知识兜底。
    */
   placeSearch?: PlaceSearchOptions;
+
+  /**
+   * 天地图路径规划配置（plan_drive / plan_transit 工具）。未配置时工具
+   * 仍注册，但调用会返回明确的缺 key 提示。
+   */
+  routePlan?: RoutePlanOptions;
 
   /**
    * 额外暴露给代理的领域专属 Strands tools（数组或返回数组的工厂函数）。

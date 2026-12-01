@@ -31,7 +31,7 @@ import { waitForArcGISComponent } from '@/lib/core/engines/arcgis-engine';
 import { ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
-import { readDemoPlaceSearchConfig, readLlmEnvConfig } from '@/demo/env';
+import { readDemoPlaceSearchConfig, readDemoRoutePlanConfig, readLlmEnvConfig } from '@/demo/env';
 import '@/demo/demo.css';
 import '@arcgis/map-components/dist/arcgis-map-components/arcgis-map-components.css';
 
@@ -70,6 +70,7 @@ function ArcGISSceneExample() {
         defaultApiKey: llm.apiKey,
         defaultModel: llm.model,
         placeSearch: readDemoPlaceSearchConfig(),
+  routePlan: readDemoRoutePlanConfig(),
         // viewKind "scene"：shim 按 SceneView 相机模型驱动
         // （zoom 走 scale，bearing 走 camera.heading，pitch 走 tilt）。
         mapEngine: {

@@ -41,6 +41,15 @@ import {
   type ToolDefContext,
 } from "./tool-defs";
 import { searchPlaceChain, type PlaceSearchOptions } from "../geocoding/place-search";
+import {
+  buildRoutePlanResult,
+  parseCoordinateText,
+  planDriveRoute,
+  planTransitRoutes,
+  resolvePlaceRef,
+  type RoutePlanOptions,
+  type RoutePoint,
+} from "../routing/route-plan";
 import type { GeoAgentPlan } from "../types";
 
 /** 通用 JSON 对象类型：键为 string、值为任意 unknown 的宽松记录。 */
@@ -757,6 +766,11 @@ export interface GeoAgentToolsOptions {
    * 未传 tiandituKey 时第一级自动跳过；search_place 工具始终注册。
    */
   placeSearch?: PlaceSearchOptions;
+  /**
+   * 天地图路径规划配置（plan_drive / plan_transit 工具）。未配置 key
+   * 且端点为官方地址时，规划工具会返回明确的缺 key 错误。
+   */
+  routePlan?: RoutePlanOptions;
   /** 向宿主 UI 发布非对话状态数据（如截图、GEE 状态）的回调。 */
   onStateDataChange?: (data: Record<string, unknown>) => void;
   /**
@@ -799,6 +813,8 @@ export abstract class GeoAgentTools {
   private readonly earthEngine?: EarthEngineService;
   /** 地名/地址搜索配置（天地图 key、端点、超时等）。 */
   private readonly placeSearch?: PlaceSearchOptions;
+  /** 天地图路径规划配置（驾车/公交）。 */
+  private readonly routePlan?: RoutePlanOptions;
   /** 经子类 resolveEngine 校验后的引擎声明。 */
   protected readonly engine: GeoAgentMapEngine;
   /**
@@ -823,6 +839,7 @@ export abstract class GeoAgentTools {
       this.publishEarthEngineState();
     }
     this.placeSearch = options.placeSearch;
+    this.routePlan = options.routePlan;
   }
 
   /* ------------------------------------------------------------ hooks */
@@ -1034,6 +1051,7 @@ export abstract class GeoAgentTools {
       ...this.geeCommands(),
       ...this.scriptCommands(),
       ...this.placeSearchCommands(),
+      ...this.routingCommands(),
       ...this.planCommands(),
       ...this.spatialAnalysisCommands(),
     };
@@ -1290,6 +1308,100 @@ export abstract class GeoAgentTools {
           },
         );
       },
+    };
+  }
+
+  /**
+   * 路径规划命令：plan_drive（驾车）/ plan_transit（公交），走天地图
+   * 路径规划服务。起终点支持地名（经 search_place 链解析）或 "lat,lon" /
+   * "lon,lat" 坐标串；路线以 GeoJSON overlay 绘制（可 remove_layer 移除），
+   * 并把距离/耗时/分段步骤作为结构化结果返回给模型。
+   */
+  private routingCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
+    return {
+      plan_drive: async (args) => this.runRoutePlanCommand("drive", args),
+      plan_transit: async (args) => this.runRoutePlanCommand("transit", args),
+    };
+  }
+
+  /** 解析一个起终点引用：坐标串优先，地名走 search_place 链。 */
+  private async resolveRoutePlace(text: string): Promise<RoutePoint> {
+    const coordinate = parseCoordinateText(text);
+    if (coordinate) {
+      return { name: text, ...coordinate };
+    }
+    const bounds = this.map.getBounds();
+    return resolvePlaceRef(
+      { query: text },
+      this.placeSearch,
+      {
+        west: bounds.getWest(),
+        south: bounds.getSouth(),
+        east: bounds.getEast(),
+        north: bounds.getNorth(),
+      },
+    );
+  }
+
+  /** plan_drive / plan_transit 共用执行体：解析 → 请求 → 绘制 → 汇总。 */
+  private async runRoutePlanCommand(mode: "drive" | "transit", args: JsonObject): Promise<unknown> {
+    const originText = stringArg(args, "origin");
+    const destinationText = stringArg(args, "destination");
+    if (!originText || !destinationText) {
+      throw new Error("plan_drive/plan_transit requires non-empty origin and destination.");
+    }
+    const [origin, destination] = await Promise.all([
+      this.resolveRoutePlace(originText),
+      this.resolveRoutePlace(destinationText),
+    ]);
+    const options = this.routePlan ?? {};
+    const routeLabel = origin.name ?? originText;
+    let result;
+    if (mode === "drive") {
+      const style = args.style == null ? 0 : numberArg(args, "style");
+      const parsed = await planDriveRoute(origin, destination, options, style);
+      result = buildRoutePlanResult("drive", origin, destination, {
+        ...parsed,
+        segments: parsed.steps.map((step) => ({ coords: [], text: step.text })),
+      });
+    } else {
+      const linetype = args.linetype == null ? 1 : numberArg(args, "linetype");
+      const lines = await planTransitRoutes(origin, destination, options, linetype);
+      if (lines.length === 0) {
+        throw new Error("Tianditu transit service returned no route for this origin/destination.");
+      }
+      const best = lines[0];
+      result = buildRoutePlanResult("transit", origin, destination, {
+        distanceM: best.distanceM,
+        durationSec: best.durationSec,
+        steps: best.segments.map((s) => ({ text: s.text, distanceM: s.distanceM, durationSec: s.durationSec })),
+        segments: best.segments.map((s) => ({ coords: s.coords, text: s.text })),
+        alternatives: lines.slice(1, 4).map(
+          (line, i) =>
+            "方案" + (i + 2) + "：" + Math.round(line.durationSec / 60) + "分钟 / " +
+            (Math.round((line.distanceM / 1000) * 10) / 10) + "km",
+        ),
+      });
+    }
+    const layerName = (mode === "drive" ? "驾车路线：" : "公交路线：") + routeLabel + " → " + (destination.name ?? destinationText);
+    await this.addGeoJsonOverlay({
+      name: layerName,
+      data: result.geojson,
+      zoomTo: true,
+    });
+    return {
+      mode,
+      distanceKm: result.distanceKm,
+      duration: result.durationText,
+      origin: result.origin.name ?? originText,
+      destination: result.destination.name ?? destinationText,
+      layerAdded: layerName,
+      steps: result.steps.map((step) => ({
+        text: step.text,
+        ...(step.distanceM !== undefined ? { distanceM: step.distanceM } : {}),
+        ...(step.durationSec !== undefined ? { durationSec: step.durationSec } : {}),
+      })),
+      ...(result.alternatives?.length ? { alternatives: result.alternatives } : {}),
     };
   }
 

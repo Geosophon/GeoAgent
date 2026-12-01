@@ -85,6 +85,42 @@ export function buildMapToolDefinitions(ctx: ToolDefContext, engineTools: Tool[]
       callback: (input) => ctx.runCommand("search_place", input),
     }),
     /**
+     * plan_drive — 天地图驾车路线规划：地名或坐标起终点，路线绘制到地图，
+     * 返回距离/耗时/分段引导。style: 0 最快（默认）/ 1 最短 / 2 避开高速。
+     */
+    tool({
+      name: "plan_drive",
+      description:
+        "Plan a driving route with the Tianditu route service and draw it on the map. origin/destination accept a place name (resolved via the same search chain as search_place) or a \"lat,lon\" pair. Returns distance, duration and turn-by-turn steps.",
+      inputSchema: z.object({
+        origin: z.string().describe('Origin: a place name/address, or "lat,lon" in decimal degrees.'),
+        destination: z.string().describe('Destination: a place name/address, or "lat,lon".'),
+        style: z
+          .number()
+          .optional()
+          .describe("Route type: 0 fastest (default), 1 shortest, 2 avoid highways."),
+      }),
+      callback: (input) => ctx.runCommand("plan_drive", input),
+    }),
+    /**
+     * plan_transit — 天地图公交/地铁路线规划：返回候选方案（默认绘制首个），
+     * 分段含步行与乘车段。linetype: 1 较快捷（默认）/ 2 少换乘 / 3 少步行 / 4 不乘地铁。
+     */
+    tool({
+      name: "plan_transit",
+      description:
+        "Plan a public-transit route (bus/metro + walking) with the Tianditu transit service and draw the best route on the map. origin/destination accept a place name or a \"lat,lon\" pair. Returns alternative routes and per-segment steps.",
+      inputSchema: z.object({
+        origin: z.string().describe('Origin: a place name/address, or "lat,lon" in decimal degrees.'),
+        destination: z.string().describe('Destination: a place name/address, or "lat,lon".'),
+        linetype: z
+          .number()
+          .optional()
+          .describe("Route preference: 1 fastest (default), 2 fewest transfers, 3 least walking, 4 no metro."),
+      }),
+      callback: (input) => ctx.runCommand("plan_transit", input),
+    }),
+    /**
      * set_center — 立即跳转（无动画）将地图中心设为指定经纬度。
      * lat/lon 为十进制度；zoom 可选，缺省保持当前缩放级别。
      */

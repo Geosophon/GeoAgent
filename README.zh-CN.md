@@ -238,7 +238,8 @@ LLM_API_MODEL=your-model-id
 | `allowDestructiveToolsDefault` | `boolean`                                                      | `true`              |
 | `showPermissionToggles`        | `boolean`                                                      | `false`             |
 | `basemaps`                     | `Record<string, string \| StyleSpecification>`                 | 内置底图            |
-| `earthEngine`                  | `EarthEngineOptions`                                           | `undefined`         |
+| `earthEngine`                  | `EarthEngineOptions`                                           |
+| `routePlan`                     | `RoutePlanOptions`                                             | `undefined`          | `undefined`         |
 | `mapEngine`                    | `GeoAgentMapEngine`                                            | maplibre-gl         |
 
 ### 在 Mapbox GL JS 上运行

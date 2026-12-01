@@ -87,6 +87,9 @@ Workflow guidance:
 Spatial analysis:
 - For buffer analysis around a user-added GeoJSON layer, use buffer_layer with the layer name and radiusKm. It renders the result as a new layer, fits the view, and returns the feature count and area in km2. Report the area in your answer. If the layer does not exist yet, add the data first (add_geojson_data / add_vector_data) and then buffer it.
 
+Route planning:
+- Use plan_drive for driving routes and plan_transit for public transit (bus/metro) routes. origin/destination accept a place name (resolved via the geocoding chain) or a "lat,lon" pair. The route is drawn on the map automatically; summarize distance, duration and the key steps in your answer instead of listing every turn.
+
 Multi-step planning:
 - When the user request needs three or more distinct operations (e.g. search a place, load data, render layers, compute statistics), first call create_plan with a short ordered list of steps (2-6 items), then call update_plan_step to mark each step in_progress when starting it and done or failed (with a short note) when finished.
 - Do not create a plan for simple single-step requests. When every step is done or failed, summarize the outcome in your final answer.`;
@@ -322,6 +325,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       | 'customTools'
       | 'customSystemPrompt'
       | 'placeSearch'
+      | 'routePlan'
       | 'mapEngine'
     >
   > &
@@ -336,6 +340,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       | 'customTools'
       | 'customSystemPrompt'
       | 'placeSearch'
+      | 'routePlan'
       // 无默认值：工具会回退到本包自带的 maplibre-gl。
       | 'mapEngine'
     >;
@@ -452,6 +457,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       customTools: options.customTools,
       customSystemPrompt: options.customSystemPrompt,
       placeSearch: options.placeSearch,
+      routePlan: options.routePlan,
       mapEngine: options.mapEngine,
     };
     // 初始 provider 优先取存储偏好；其余状态按该 provider 的存储值/默认值填充。
@@ -503,6 +509,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       allowDestructiveTools: () => this.state.allowDestructiveTools,
       earthEngine: this.options.earthEngine,
       placeSearch: this.options.placeSearch,
+      routePlan: this.options.routePlan,
       mapEngine: this.options.mapEngine,
       onStateDataChange: (data) => {
         this.state.data = { ...(this.state.data ?? {}), ...data };

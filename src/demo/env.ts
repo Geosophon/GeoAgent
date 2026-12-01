@@ -41,3 +41,14 @@ export function readDemoPlaceSearchConfig() {
     ? { tiandituProxyUrl: url || '/api/tianditu/search' }
     : undefined;
 }
+
+/**
+ * 路径规划（plan_drive / plan_transit）的 demo 配置：本地开发与配置了
+ * 自建代理的环境走同源代理（由服务端持有天地图 key），静态部署未配置
+ * 代理时返回 undefined（规划工具会给出缺 key 提示）。
+ */
+export function readDemoRoutePlanConfig() {
+  return import.meta.env.DEV
+    ? { tiandituDriveUrl: '/api/tianditu/drive', tiandituTransitUrl: '/api/tianditu/transit' }
+    : undefined;
+}

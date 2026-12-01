@@ -252,7 +252,8 @@ provides a language dropdown that persists the choice in `localStorage`
 | `allowDestructiveToolsDefault` | `boolean`                                                      | `true`                |
 | `showPermissionToggles`        | `boolean`                                                      | `false`               |
 | `basemaps`                     | `Record<string, string \| StyleSpecification>`                 | built-in basemaps     |
-| `earthEngine`                  | `EarthEngineOptions`                                           | `undefined`           |
+| `earthEngine`                  | `EarthEngineOptions`                                           |
+| `routePlan`                     | `RoutePlanOptions`                                             | `undefined`           | `undefined`           |
 | `mapEngine`                    | `GeoAgentMapEngine`                                            | maplibre-gl           |
 
 ### Running on Mapbox GL JS
