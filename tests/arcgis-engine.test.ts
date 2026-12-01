@@ -212,11 +212,16 @@ class FakeView implements ArcGISViewLike {
   }
 }
 
-function tools(map: unknown, mapEngine?: GeoAgentMapEngine): ArcGISTools {
+function tools(
+  map: unknown,
+  mapEngine?: GeoAgentMapEngine,
+  extraOptions?: Record<string, unknown>,
+): ArcGISTools {
   return new ArcGISTools(map as never, {
     allowCodeExecution: () => true,
     allowDestructiveTools: () => true,
     mapEngine: mapEngine ?? arcgisEngine(),
+    ...extraOptions,
   });
 }
 
@@ -997,5 +1002,75 @@ describe('SceneView marker ground anchoring', () => {
     expect(marker.getElement().style.top).toBe('200px');
     shim.destroy();
     view.cleanup();
+  });
+});
+
+describe('plan_transit badge rendering on ArcGIS', () => {
+  const TRANSIT_RESPONSE = {
+    results: [{
+      lines: [{
+        segments: [
+          {
+            segmentType: 1,
+            stationStart: { name: '起点站', lonlat: '114.30,30.50' },
+            stationEnd: { name: '换乘站', lonlat: '114.32,30.52' },
+            segmentLine: [{ linePoint: '114.30,30.50;114.31,30.51;114.32,30.52', segmentDistance: 2000, segmentTime: 600 }],
+          },
+          {
+            segmentType: 2,
+            stationStart: { name: '换乘站', lonlat: '114.32,30.52' },
+            stationEnd: { name: '终点站', lonlat: '114.34,30.54' },
+            segmentLine: [{ lineName: '地铁2号线', linePoint: '114.32,30.52;114.33,30.53;114.34,30.54', segmentDistance: 3000, segmentTime: 900 }],
+          },
+        ],
+      }],
+    }],
+  };
+
+  it('materializes line, station-circle, and station-label layers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify(TRANSIT_RESPONSE),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    const view = new FakeView();
+    try {
+      const agent = tools(view, arcgisEngine(), { routePlan: { tiandituKey: 'tk-test' } });
+      const result = await agent.runCommand('plan_transit', {
+        origin: '30.50,114.30',
+        destination: '30.54,114.34',
+      });
+      expect(result).toBeTruthy();
+      const layers = view.map.layers.items as FakeFeatureLayer[];
+      const bySuffix = (suffix: string) => layers.find((l) => l.title.endsWith(suffix));
+      const line = bySuffix('-line');
+      const circle = bySuffix('-station-circle');
+      const label = bySuffix('-station-label');
+      expect(line).toBeTruthy();
+      expect(circle).toBeTruthy();
+      expect(label).toBeTruthy();
+      // 一条折线表达线路走向：两段坐标合并、共享端点去重 → 5 个唯一坐标。
+      expect(line!.geometryType).toBe('polyline');
+      expect(line!.source).toHaveLength(1);
+      expect((line!.source[0].geometry as { paths: number[][] }).paths[0]).toHaveLength(5);
+      // 站点锚点：起点/换乘/终点，换乘站相邻去重 → 3 个徽标。
+      expect(circle!.geometryType).toBe('point');
+      expect(circle!.source).toHaveLength(3);
+      // 徽标 symbol：直径 13px（半径 6.5）、1.5px 白描边（fake symbol 存 .options）。
+      const badge = circle!.source[0].symbol as { options: { size: number; outline: { options: { width: number } } } };
+      expect(badge.options.size).toBe(13);
+      expect(badge.options.outline.options.width).toBe(1.5);
+      // 圈码编号：TextSymbol 文案 ①②③、白色、7px。
+      expect(label!.source).toHaveLength(3);
+      const texts = label!.source.map(
+        (g) => (g.symbol as { options: { text: string } }).options.text,
+      );
+      expect(texts).toEqual(['①', '②', '③']);
+      const textSymbol = label!.source[0].symbol as { options: { color: string; font: { size: number } } };
+      expect(textSymbol.options.color).toBe('#ffffff');
+      expect(textSymbol.options.font.size).toBe(7);
+    } finally {
+      vi.unstubAllGlobals();
+      view.cleanup();
+    }
   });
 });

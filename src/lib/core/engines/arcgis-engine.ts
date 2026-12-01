@@ -1742,13 +1742,14 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     const features = source.resolvedFeatures();
     const zoom = this.getZoom();
     const spec = entry.spec;
-    // 客户端 FeatureLayer 只接受单一几何类型；取多数几何类型并丢弃其他
-    // 类型的要素（与 MapLibre 按几何类型过滤渲染的图层一致）。
-    const geometryType = geometryTypeForFeatures(features);
-    const usable = features.filter(
-      (feature) =>
-        geojsonToEsriGeometryType(feature.geometry?.type) === geometryType &&
-        this.featurePassesFilter(spec, feature, zoom),
+    // 客户端 FeatureLayer 只接受单一几何类型。先按图层 filter 筛选，再对
+    // 通过筛选的要素推断几何类型并丢弃其他类型 —— 顺序不能反：混合几何的
+    // source（如公交路线的折线 + 站点徽标）若先对全量要素取类型，首个要素
+    // 的类型（折线）会强加给所有图层，站点圆点/编号图层将拿不到任何要素。
+    const passing = features.filter((feature) => this.featurePassesFilter(spec, feature, zoom));
+    const geometryType = geometryTypeForFeatures(passing);
+    const usable = passing.filter(
+      (feature) => geojsonToEsriGeometryType(feature.geometry?.type) === geometryType,
     );
     // 原始属性名 → 清洗后 esri 字段名的映射。
     const fieldMap = new Map<string, string>();
@@ -1937,6 +1938,10 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
       haloColor: "rgba(0, 0, 0, 0.85)",
       haloSize: 1.5,
       font: { size, family: "sans-serif", weight: "bold" },
+      // 对应 MapLibre text-anchor center / text-offset [0,0]：
+      // 文案严格水平垂直居中于锚点（如站点徽标圆心），不偏移。
+      horizontalAlignment: "center",
+      verticalAlignment: "middle",
     });
   }
 
