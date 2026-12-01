@@ -797,16 +797,23 @@ describe('arcgis SceneView support', () => {
     ).toBeNull();
   });
 
-  it('falls back to extent-linear projection when toScreen is absent', () => {
+  it('hides rather than using the 2D extent-linear fallback in a SceneView', () => {
+    // 倾斜 3D 视图下 extent 线性插值必然错位（marker 会"悬浮"），所以
+    // SceneView 没有 toScreen 时宁可隐藏 marker，绝不做二维回退。
     const bare = new FakeSceneView();
     (bare as unknown as { toScreen?: unknown }).toScreen = undefined;
     const shim = createArcGISMapShim(bare, arcgisNamespace);
     const pixel = shim.projectPoint(40, -95);
-    // Linear-in-Mercator fallback: x = 200, y follows the mercator ratio.
-    expect(pixel.x).toBeCloseTo(200, 5);
-    const expectedY =
-      ((mercY(50) - mercY(40)) / (mercY(50) - mercY(30))) * 400;
-    expect(pixel.y).toBeCloseTo(expectedY, 5);
+    expect(Number.isNaN(pixel.x)).toBe(true);
+    expect(Number.isNaN(pixel.y)).toBe(true);
+    // 二维回退仍然保留给 MapView：无 toScreen 的平面视图继续线性插值。
+    const flat = new FakeView();
+    (flat as unknown as { toScreen?: unknown }).toScreen = undefined;
+    const flatShim = createArcGISMapShim(flat, arcgisNamespace);
+    const flatPixel = flatShim.projectPoint(40, -95);
+    expect(flatPixel.x).toBeCloseTo(200, 5);
+    flatShim.destroy();
+    flat.cleanup?.();
   });
 
   it('wording of the terrain error adapts to scenes', async () => {
@@ -940,5 +947,55 @@ describe('arcgis shadow DOM style injection', () => {
     expect(
       document.querySelectorAll('style[data-geoagent-arcgis]'),
     ).toHaveLength(0);
+  });
+});
+
+describe('SceneView marker ground anchoring', () => {
+  it('projects an SDK-created point at sampled elevation and refreshes on terrain changes', () => {
+    const view = new FakeSceneView();
+    let changed: (() => void) | undefined;
+    let elevation = 1200;
+    const remove = vi.fn();
+    const sampler = {
+      noDataValue: -9999,
+      queryElevation: vi.fn((point: object) => ({ ...point, z: elevation })),
+      on: vi.fn((_event: string, callback: () => void) => { changed = callback; return { remove }; }),
+    };
+    Object.assign(view, { groundView: { elevationSampler: sampler } });
+    class PointGraphic extends FakeGraphic {
+      constructor(options: Record<string, unknown>) {
+        super(options);
+        this.geometry = { ...(options.geometry as object), sdkPoint: true };
+      }
+    }
+    view.toScreen.mockImplementation((point) => {
+      const p = point as typeof point & { x: number; y: number; z: number; sdkPoint: boolean };
+      if (!p.sdkPoint || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('SDK Point required');
+      return { x: 200, y: 300 - p.z / 10 };
+    });
+    const shim = createArcGISMapShim(view, { ...arcgisNamespace, Graphic: PointGraphic });
+    const marker = shim.createMarker().setLngLat([-95, 40]).addTo(view);
+    expect(sampler.queryElevation).toHaveBeenCalled();
+    expect(marker.getElement().style.top).toBe('180px');
+    elevation = 1500;
+    changed?.();
+    expect(marker.getElement().style.top).toBe('150px');
+    shim.destroy();
+    expect(remove).toHaveBeenCalledOnce();
+    view.cleanup();
+  });
+
+  it('hides an unprojectable SceneView marker instead of using a 2D fallback', () => {
+    const view = new FakeSceneView();
+    view.toScreen.mockImplementation(() => { throw new Error('not ready'); });
+    const shim = createArcGISMapShim(view, arcgisNamespace);
+    const marker = shim.createMarker().setLngLat([-95, 40]).addTo(view);
+    expect(marker.getElement().style.visibility).toBe('hidden');
+    view.toScreen.mockReturnValue({ x: 100, y: 200 });
+    view.emitWatch('camera');
+    expect(marker.getElement().style.visibility).toBe('');
+    expect(marker.getElement().style.top).toBe('200px');
+    shim.destroy();
+    view.cleanup();
   });
 });

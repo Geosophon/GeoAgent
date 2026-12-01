@@ -145,6 +145,12 @@ export interface ArcGISScreenshotLike {
  * GeoAgent 工具把它当作 maplibregl.Map 的替身来驱动。MapView 与 SceneView
  * 的差异点（camera/scale/toScreen）均为可选成员，靠 isArcGISSceneView 区分。
  */
+interface ArcGISElevationSamplerLike {
+  noDataValue?: number | null;
+  queryElevation(point: unknown): (ArcGISPointLike & { z?: number }) | null | undefined;
+  on?(event: "changed", listener: () => void): ArcGISWatchHandle;
+}
+
 export interface ArcGISViewLike {
   container: HTMLElement;
   ready?: boolean;
@@ -172,6 +178,8 @@ export interface ArcGISViewLike {
   };
   /** 仅 SceneView 拥有：视图中心处的地图比例尺。 */
   scale?: number;
+  /** SceneView 当前显示地形的同步高程采样器；初始化期间可能为空。 */
+  groundView?: { elevationSampler?: ArcGISElevationSamplerLike | null };
   /** 同步屏幕投影（MapView 与 SceneView 都暴露该方法）。 */
   toScreen?(point: unknown, options?: unknown): { x: number; y: number };
 }
@@ -675,6 +683,7 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
   private agentBaseLayer: ArcGISLayerLike | null = null;
   // 存活的 marker 包装集合，视图变化时统一重投影。
   private readonly markers = new Set<MarkerWrapper>();
+  private groundSamplerHandle: ArcGISWatchHandle | null = null;
   // 构造时注册的 camera/zoom/extent/rotation watch 句柄，destroy 时注销。
   private readonly watchHandles: ArcGISWatchHandle[] = [];
   // 地图 click 监听句柄：点击视图即收起 marker popup。
@@ -694,6 +703,11 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     // web component 宿主下容器位于 shadow root，需要注入样式副本。
     this.injectShadowStyles();
     if (this.isScene) {
+      this.bindGroundSampler();
+      this.watchHandles.push(this.watchView("groundView.elevationSampler", () => {
+        this.bindGroundSampler();
+        this.syncMarkers();
+      }));
       // SceneView 通过 camera 导航；watch 一个 camera 就能在一个处理器里
       // 同时覆盖 zoom（scale）、heading、tilt 与平移。
       this.watchHandles.push(
@@ -733,14 +747,25 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * reactiveUtils.watch（4.32+ 推荐，view.watch 已弃用），否则回退到
    * 弃用的 view.watch 以兼容老版本宿主。
    */
+  /** 地形瓦片细化也会改变锚点高度，即使相机没有移动。 */
+  private bindGroundSampler(): void {
+    this.groundSamplerHandle?.remove();
+    this.groundSamplerHandle = this.view.groundView?.elevationSampler?.on?.(
+      "changed", () => this.syncMarkers(),
+    ) ?? null;
+  }
+
   private watchView(
-    property: "camera" | "zoom" | "extent" | "rotation",
+    property: "camera" | "zoom" | "extent" | "rotation" | "groundView.elevationSampler",
     listener: () => void,
   ): ArcGISWatchHandle {
     const reactiveUtils = this.ns.reactiveUtils;
     if (reactiveUtils) {
       const view = this.view as unknown as Record<string, unknown>;
-      return reactiveUtils.watch(() => view[property], listener);
+      return reactiveUtils.watch(
+        () => property === "groundView.elevationSampler" ? this.view.groundView?.elevationSampler : view[property],
+        listener,
+      );
     }
     return this.view.watch(property, listener);
   }
@@ -988,13 +1013,26 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
   projectPoint(lat: number, lng: number): { x: number; y: number } {
     if (typeof this.view.toScreen === "function") {
       try {
-        // 以 auto-cast 普通对象传入 WGS84 点，让 SDK 计算精确屏幕位置。
-        const screen = this.view.toScreen({
-          type: "point",
-          longitude: lng,
-          latitude: lat,
+        // toScreen expects a Point instance, not a longitude/latitude-only literal.
+        // Graphic autocasts geometry without requiring another namespace import.
+        const graphic = new this.ns.Graphic({ geometry: {
+          type: "point", x: lng, y: lat, longitude: lng, latitude: lat,
           spatialReference: { wkid: 4326 },
-        }) as { x?: unknown; y?: unknown } | null | undefined;
+        } }) as { geometry: unknown };
+        let point = graphic.geometry;
+        if (this.isScene) {
+          const sampler = this.view.groundView?.elevationSampler;
+          if (sampler) {
+            try {
+              const sampled = sampler.queryElevation(point);
+              if (sampled && typeof sampled.z === "number" && Number.isFinite(sampled.z) &&
+                  sampled.z !== sampler.noDataValue) point = sampled;
+            } catch {
+              // The SDK can still sample the ground for a Point with no z.
+            }
+          }
+        }
+        const screen = this.view.toScreen(point) as { x?: unknown; y?: unknown } | null | undefined;
         const x = Number(screen?.x);
         const y = Number(screen?.y);
         // toScreen 返回有限像素值才采用。
@@ -1002,9 +1040,11 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
           return { x, y };
         }
       } catch {
-        // 普通对象 auto-cast 被拒绝 → 走下面的 extent 线性回退。
+        // MapView 可回退到二维投影；SceneView 必须等待有效的三维投影。
       }
     }
+    // A tilted 3D view cannot use extent interpolation; hide until projection is ready.
+    if (this.isScene) return { x: Number.NaN, y: Number.NaN };
     // 回退：把墨卡托坐标在 extent 内做线性插值映射到像素。
     const [width, height] = this.getSize();
     const bounds = this.extentLonLatBounds(this.view.extent);
@@ -2160,6 +2200,7 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     this.view.container.appendChild(popup);
     const toPixel = this.screenProjector();
     const px = toPixel(wrapper.lngLat);
+    popup.style.visibility = Number.isFinite(px.x) && Number.isFinite(px.y) ? "" : "hidden";
     popup.style.left = `${px.x}px`;
     // top 再上移 44px，让气泡出现在水滴尖端上方。
     popup.style.top = `${Math.max(0, px.y - 44)}px`;
@@ -2191,6 +2232,10 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
         continue;
       }
       const px = toPixel(wrapper.lngLat);
+      const visible = Number.isFinite(px.x) && Number.isFinite(px.y);
+      wrapper.element.style.visibility = visible ? "" : "hidden";
+      if (wrapper.popupElement) wrapper.popupElement.style.visibility = visible ? "" : "hidden";
+      if (!visible) continue;
       wrapper.element.style.left = `${px.x}px`;
       wrapper.element.style.top = `${px.y}px`;
       // 只跟随已挂载且定位过的 popup。
@@ -2230,6 +2275,8 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * 同步已脱离的图层。
    */
   destroy(): void {
+    this.groundSamplerHandle?.remove();
+    this.groundSamplerHandle = null;
     // 逐个移除 camera/zoom/extent/rotation watch。
     for (const handle of this.watchHandles) {
       handle.remove();
