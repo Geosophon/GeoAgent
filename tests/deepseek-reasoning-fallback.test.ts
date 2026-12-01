@@ -102,6 +102,48 @@ describe('fallback injection', () => {
     expect(assistants[1]['reasoning_content']).toBe('第二轮思考');
   });
 
+  it('matches each half of a split parallel tool-call round by call id', () => {
+    clearDeepSeekReasoningCacheForTest();
+    const { rememberReasoning, injectReasoningIntoBody } = __testables;
+    // 模型一轮输出两个并行 tool_calls（reasoning 524 字符）；SDK 把它们拆成
+    // 两条单调用 assistant 消息分两轮请求回放。
+    const streamReasoning = '先查图层再取地图状态';
+    const combined = JSON.stringify(['tools', [
+      { id: 'call_00', function: { name: 'get_map_state', arguments: '{}' } },
+      { id: 'call_01', function: { name: 'list_layers', arguments: '{}' } },
+    ]]);
+    rememberReasoning(combined, streamReasoning);
+    rememberReasoning(JSON.stringify(['id', 'call_00']), streamReasoning);
+    rememberReasoning(JSON.stringify(['id', 'call_01']), streamReasoning);
+
+    const body = {
+      messages: [
+        { role: 'user', content: '做热力图演示' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call_01', type: 'function', function: { name: 'list_layers', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'call_01', content: '[]' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call_00', type: 'function', function: { name: 'get_map_state', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'call_00', content: '{}' },
+      ],
+    };
+    const injected = injectReasoningIntoBody(structuredClone(body)) as typeof body;
+    const assistants = injected.messages.filter((m) => m.role === 'assistant') as Array<Record<string, unknown>>;
+    expect(assistants[0]['reasoning_content']).toBe(streamReasoning);
+    expect(assistants[1]['reasoning_content']).toBe(streamReasoning);
+  });
+
+  it('caches rounds that produced no reasoning as empty-string entries', () => {
+    clearDeepSeekReasoningCacheForTest();
+    const { rememberReasoning, injectReasoningIntoBody } = __testables;
+    rememberReasoning(JSON.stringify(['id', 'call_x']), '');
+    const body = {
+      messages: [
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call_x', type: 'function', function: { name: 't', arguments: '{}' } }] },
+      ],
+    };
+    const injected = injectReasoningIntoBody(structuredClone(body)) as typeof body;
+    expect((injected.messages[0] as Record<string, unknown>)['reasoning_content']).toBe('');
+  });
+
   it('exact signature match wins over fallback', () => {
     clearDeepSeekReasoningCacheForTest();
     const { rememberReasoning, injectReasoningIntoBody } = __testables;

@@ -57,10 +57,12 @@ async function waitForPendingTaps(): Promise<void> {
 /** 缓存容量上限，超出时丢弃最早的条目，防止长会话内存膨胀。 */
 const MAX_CACHE_ENTRIES = 128;
 
-/** 记录一条 reasoning_content；同签名覆盖，容量超限时丢弃最早条目。 */
+/** 记录一条 reasoning_content；同签名覆盖，容量超限时丢弃最早条目。
+ *  reasoning 允许为空串：该轮模型没有输出思考时也要回传空串占位。
+ */
 function rememberReasoning(signature: string, reasoning: string): void {
   if (reasoning) latestReasoning = reasoning;
-  if (!reasoning || !signature) return;
+  if (!signature) return;
   if (reasoningCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = reasoningCache.keys().next().value;
     if (oldest !== undefined) reasoningCache.delete(oldest);
@@ -208,8 +210,19 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
     if (record['role'] !== 'assistant' || record['reasoning_content'] !== undefined) continue;
     const signature = assistantSignature(record);
     if (!signature) continue;
-    const reasoning = reasoningCache.get(signature);
-    if (reasoning) {
+    // 命中顺序：整条消息签名 → 逐 tool_call id（SDK 拆分并行调用的场景）。
+    let reasoning = reasoningCache.get(signature);
+    if (reasoning === undefined) {
+      const calls = normalizeToolCalls(record['tool_calls']);
+      for (const call of calls) {
+        const perCall = reasoningCache.get(JSON.stringify(['id', call.id]));
+        if (perCall !== undefined) {
+          reasoning = perCall;
+          break;
+        }
+      }
+    }
+    if (reasoning !== undefined) {
       record['reasoning_content'] = reasoning;
       changed = true;
     }
@@ -223,6 +236,8 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
     const record = message as Record<string, unknown>;
     if (record['role'] !== 'assistant') continue;
     if (record['reasoning_content'] !== undefined) break; // 已有则不动。
+    // 没有任何缓存可回填时也补空串：DeepSeek 要求带 tools 的请求里
+    // 每条 assistant 消息都必须携带 reasoning_content 字段。
     record['reasoning_content'] = latestReasoning;
     changed = true;
     break;
@@ -300,6 +315,14 @@ export function withDeepSeekReasoningPassback(
             ? JSON.stringify(['tools', extracted.toolCalls])
             : JSON.stringify(['text', extracted.content]);
           rememberReasoning(signature, extracted.reasoning);
+          // 关键：SDK 会把一轮里的多个并行 tool_calls 拆成多条单调用
+          // assistant 消息分轮回放，合并签名匹配不上；再按每个 tool_call
+          // id 各存一份，拆分后的单调用消息也能命中。
+          for (const call of extracted.toolCalls) {
+            if (call.id) {
+              rememberReasoning(JSON.stringify(['id', call.id]), extracted.reasoning);
+            }
+          }
         }
       } catch {
         // 解析失败不影响主流程：最坏情况是回传缺失，DeepSeek 会再报同样的 400。

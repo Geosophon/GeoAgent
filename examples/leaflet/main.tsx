@@ -12,8 +12,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import L, { type Map as LeafletMap } from 'leaflet';
-// Leaflet.heat 插件：注册 L.heatLayer，GeoAgent 的 heatmap 图层在 Leaflet 上靠它渲染。
-import 'leaflet.heat';
+// leaflet.heat 1.x（ESM）：导出 HeatLayer 类，传给 GeoAgent 的命名空间，
+// heatmap 图层（做热力图演示）在 Leaflet 上靠它渲染。
+import { HeatLayer } from 'leaflet.heat';
 import { GeoAgentPanel } from '@/react';
 import { ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
@@ -91,7 +92,7 @@ function LeafletExample() {
               kind: 'leaflet',
               // L 的强类型与 shim 期望的通用命名空间结构不一致，
               // 这里统一断言成 Record<string, unknown>。
-              namespace: L as unknown as Record<string, unknown>,
+namespace: { ...L, HeatLayer } as unknown as Record<string, unknown>,
             }}
           />
         )}

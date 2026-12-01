@@ -162,9 +162,14 @@ interface LeafletFactory {
     options?: Record<string, unknown>,
   ): TileLayerLike;
   /**
-   * Leaflet.heat 插件的工厂（L.heatLayer）。可选：只有 heatmap 图层需要它，
-   * 宿主未加载插件时其它功能不受影响。
+   * leaflet.heat 的 HeatLayer 类（ESM 包，1.0.1+）。可选：只有 heatmap
+   * 图层需要它，宿主未提供时其它功能不受影响。
    */
+  HeatLayer?: new (
+    points: Array<[number, number, number]>,
+    options?: Record<string, unknown>,
+  ) => LeafletLayerLike;
+  /** 旧版 UMD 插件（leaflet.heat 0.2.x）的 L.heatLayer 工厂。可选。 */
   heatLayer?(
     points: Array<[number, number, number]>,
     options?: Record<string, unknown>,
@@ -2033,9 +2038,12 @@ export class LeafletMapShim implements GeoAgentMapSurface {
           `heatmap layers on the Leaflet engine require a geojson source${sourceId ? ` (source "${sourceId}" is ${source?.type ?? "missing"})` : ""}.`,
         );
       }
-      if (typeof this.factory.heatLayer !== "function") {
+      if (
+        typeof this.factory.HeatLayer !== "function" &&
+        typeof this.factory.heatLayer !== "function"
+      ) {
         throw new Error(
-          "heatmap layers on the Leaflet engine require the Leaflet.heat plugin: import 'leaflet.heat' (so L.heatLayer exists) before mounting GeoAgent.",
+          'heatmap layers on the Leaflet engine require the leaflet.heat plugin: add HeatLayer (from "leaflet.heat" 1.x) to mapEngine.namespace, or load the legacy UMD build so L.heatLayer exists.',
         );
       }
       entry.leaflet = this.materializeHeatmap(entry, source);
@@ -2082,15 +2090,20 @@ export class LeafletMapShim implements GeoAgentMapSurface {
       );
       points.push([coordinate[1], coordinate[0], Math.max(0, weight) * intensity]);
     }
-    return this.factory.heatLayer!(points, {
+    const options = {
       pane: entry.paneName ?? undefined,
       radius,
-      // Leaflet.heat 的 blur 是对半径的羽化；MapLibre 无对应项，取半径一半。
+      // 插件的 blur 是对半径的羽化；MapLibre 无对应项，取半径一半。
       blur: Math.max(1, Math.round(radius / 2)),
       minOpacity: 0.05,
       maxZoom: 18,
       gradient: heatmapGradientStops(paint["heatmap-color"]),
-    });
+    };
+    // 1.x ESM 包：new HeatLayer(points, options)；0.2.x UMD：L.heatLayer(points, options)。
+    if (typeof this.factory.HeatLayer === "function") {
+      return new this.factory.HeatLayer(points, options);
+    }
+    return this.factory.heatLayer!(points, options);
   }
 
   /**
