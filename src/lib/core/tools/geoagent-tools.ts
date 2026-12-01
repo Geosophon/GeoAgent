@@ -49,6 +49,7 @@ import {
   resolvePlaceRef,
   type RoutePlanOptions,
   type RoutePoint,
+  type RouteStation,
 } from "../routing/route-plan";
 import type { GeoAgentPlan } from "../types";
 
@@ -63,12 +64,14 @@ interface GeoJsonLayerDefinition {
   id: string;
   /** 相对基础 id 的后缀（`-fill` / `-line` / `-point`），用于改名时的去重判断。 */
   suffix: string;
-  /** Style-Spec 图层类型：面用 fill、线用 line、点用 circle。 */
-  type: "fill" | "line" | "circle";
+  /** Style-Spec 图层类型：面用 fill、线用 line、点用 circle、站点徽标编号用 symbol。 */
+  type: "fill" | "line" | "circle" | "symbol";
   /** MapLibre filter 表达式，按 geometry-type 过滤。 */
   filter: unknown[];
   /** 该图层的 paint 属性集合。 */
   paint: JsonObject;
+  /** symbol 图层的 layout 属性（text-field 等）；其他图层省略。 */
+  layout?: JsonObject;
 }
 
 /**
@@ -729,6 +732,68 @@ export function geojsonLayerDefs(
   return layerDefs;
 }
 
+/** 公交线路徽标的统一深蓝填充色（所有站点共用，不按类别区分色系）。 */
+export const TRANSIT_BADGE_COLOR = "#1c4f9c";
+
+/**
+ * 公交路线专用图层定义：单条折线 + "圆点 + 圈码"站点徽标，共三层。
+ *
+ * - line：线路走向折线（kind=route），置于底图之上（由 overlay 插入顺序保证）。
+ * - station-circle：站点徽标圆点（kind=station）——半径 6.5px、深蓝填充、
+ *   1.5px 白描边；circle/symbol 都是屏幕像素恒定尺寸，缩放时大小不变，
+ *   位置始终锚定站点经纬度。
+ * - station-label：徽标内站序圈码（①②③…，数据层已写进 seq 属性），
+ *   7px 白色，偏移 [0,0] 严格居中于圆心；allow-overlap 保证相邻徽标编号
+ *   不被避让算法挪位。
+ *
+ * 不生成默认的站点 point/symbol 文字标签图层——站点信息只由徽标表达。
+ */
+export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] {
+  return [
+    {
+      id: `${baseId}-line`,
+      suffix: "-line",
+      type: "line",
+      filter: ["==", ["get", "kind"], "route"],
+      paint: {
+        "line-color": TRANSIT_BADGE_COLOR,
+        "line-width": 3,
+        "line-opacity": 0.9,
+      },
+    },
+    {
+      id: `${baseId}-station-circle`,
+      suffix: "-station-circle",
+      type: "circle",
+      filter: ["==", ["get", "kind"], "station"],
+      paint: {
+        "circle-radius": 6.5,
+        "circle-color": TRANSIT_BADGE_COLOR,
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1.5,
+      },
+    },
+    {
+      id: `${baseId}-station-label`,
+      suffix: "-station-label",
+      type: "symbol",
+      filter: ["==", ["get", "kind"], "station"],
+      layout: {
+        "symbol-placement": "point",
+        "text-field": ["get", "seq"],
+        "text-size": 7,
+        "text-anchor": "center",
+        "text-offset": [0, 0],
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: {
+        "text-color": "#ffffff",
+      },
+    },
+  ];
+}
+
 /**
  * 把任意值安全转换为 Strands SDK 要求的 JSONValue：undefined 归一为 null，
  * 经一轮 JSON 序列化/反序列化剥掉函数等不可序列化内容；序列化失败时降级为
@@ -1371,11 +1436,40 @@ export abstract class GeoAgentTools {
         throw new Error("Tianditu transit service returned no route for this origin/destination.");
       }
       const best = lines[0];
+      // 按行车顺序收集站点锚点：起点 → 各段上下车站 → 终点，相邻去重；
+      // 缺坐标的站（如步行接驳）跳过，徽标必须锚定经纬度。
+      const stations: RouteStation[] = [];
+      const pushStation = (station: RouteStation | null): void => {
+        if (!station) return;
+        const last = stations[stations.length - 1];
+        if (last && last.coord[0] === station.coord[0] && last.coord[1] === station.coord[1]) return;
+        stations.push(station);
+      };
+      pushStation({ coord: [origin.lon, origin.lat], ...(origin.name ? { name: origin.name } : {}) });
+      for (const segment of best.segments) {
+        if (segment.stationStartCoord) {
+          pushStation({
+            coord: segment.stationStartCoord,
+            ...(segment.stationStart ? { name: segment.stationStart } : {}),
+          });
+        }
+        if (segment.stationEndCoord) {
+          pushStation({
+            coord: segment.stationEndCoord,
+            ...(segment.stationEnd ? { name: segment.stationEnd } : {}),
+          });
+        }
+      }
+      pushStation({
+        coord: [destination.lon, destination.lat],
+        ...(destination.name ? { name: destination.name } : {}),
+      });
       result = buildRoutePlanResult("transit", origin, destination, {
         distanceM: best.distanceM,
         durationSec: best.durationSec,
         steps: best.segments.map((s) => ({ text: s.text, distanceM: s.distanceM, durationSec: s.durationSec })),
         segments: best.segments.map((s) => ({ coords: s.coords, text: s.text })),
+        stations,
         alternatives: lines.slice(1, 4).map(
           (line, i) =>
             "方案" + (i + 2) + "：" + Math.round(line.durationSec / 60) + "分钟 / " +
@@ -1384,11 +1478,17 @@ export abstract class GeoAgentTools {
       });
     }
     const layerName = (mode === "drive" ? "驾车路线：" : "公交路线：") + routeLabel + " → " + (destination.name ?? destinationText);
-    await this.addGeoJsonOverlay({
-      name: layerName,
-      data: result.geojson,
-      zoomTo: true,
-    });
+    if (mode === "transit") {
+      // 公交线路专用渲染：单条折线 + "圆点 + 圈码"站点徽标，不建默认的
+      // 站点 circle/symbol 图层（保持原始点符号与文字标签隐藏）。
+      await this.addTransitRouteOverlay(layerName, result.geojson);
+    } else {
+      await this.addGeoJsonOverlay({
+        name: layerName,
+        data: result.geojson,
+        zoomTo: true,
+      });
+    }
     return {
       mode,
       distanceKm: result.distanceKm,
@@ -1774,16 +1874,22 @@ export abstract class GeoAgentTools {
         if (!source?.setData) {
           throw new Error(`GeoJSON source not found or not updateable: ${requestedSourceId}`);
         }
-        source.setData(args.data as GeoJSON.GeoJSON);
+        const data = await this.resolveGeoJsonData(args.data);
+        this.assertCommandActive();
+        const sourceSpec = this.overlayForSource(sourceId)?.sourceSpecs?.[sourceId];
+        if (sourceSpec?.type === "geojson" && sourceSpec.cluster) {
+          this.validateFeatureCollection(data, ["Point"], "Cluster source");
+        }
+        source.setData(data);
         // 同步更新记账中的 source 规格与原始数据，保证重放一致性。
         this.updateOverlaySourceSpec(sourceId, (sourceSpec) => {
           if (sourceSpec.type === "geojson") {
-            (sourceSpec as { data?: unknown }).data = args.data;
+            (sourceSpec as { data?: unknown }).data = data;
           }
         });
         const overlay = this.overlayForSource(sourceId);
         if (overlay?.kind === "geojson") {
-          overlay.data = args.data as GeoJSON.GeoJSON;
+          overlay.data = data;
         }
         return `Updated GeoJSON source ${sourceId}.`;
       },
@@ -2226,7 +2332,7 @@ export abstract class GeoAgentTools {
       })();
   }
 
-  protected removeOverlay(name: string, cleanup = false): boolean {
+  protected removeOverlay(name: string, cleanup = false, preserveGlobals: { terrain?: boolean; sky?: boolean } = {}): boolean {
     const key = this.overlayKey(name);
     if (!key) {
       return false;
@@ -2237,10 +2343,10 @@ export abstract class GeoAgentTools {
     }
     if (!cleanup) this.requireDestructiveApproval("Layer removal or replacement");
     // terrain/sky 是全局状态而非图层：随 overlay 一起清除。
-    if (overlay.terrain) {
+    if (overlay.terrain && !preserveGlobals.terrain) {
       this.clearTerrain();
     }
-    if (overlay.sky) {
+    if (overlay.sky && !preserveGlobals.sky) {
       this.clearSky();
     }
     // 逐个移除图层与 source（存在性检查，防 shim 上重复删除报错）。
@@ -2407,6 +2513,30 @@ export abstract class GeoAgentTools {
     };
   }
 
+  /** Resolve URL or JSON-text input before any engine write; URLs share bounded fetching. */
+  private async resolveGeoJsonData(value: unknown): Promise<GeoJSON.GeoJSON> {
+    if (typeof value === "string" && !value.trimStart().startsWith("{") && !value.trimStart().startsWith("[")) {
+      return this.fetchGeoJson(value);
+    }
+    const data = normalizeGeoJsonArg(value);
+    validateGeoJson(data, this.geoJsonLimits);
+    return data;
+  }
+
+  /** Domain tools require a FeatureCollection with the advertised geometry types. */
+  private validateFeatureCollection(
+    data: unknown,
+    geometryTypes: GeoJSON.Geometry["type"][],
+    label: string,
+  ): asserts data is GeoJSON.FeatureCollection {
+    validateGeoJson(data, this.geoJsonLimits);
+    if (data.type !== "FeatureCollection" || data.features.some(
+      (feature) => !feature.geometry || !geometryTypes.includes(feature.geometry.type),
+    )) {
+      throw new Error(`Invalid GeoJSON: ${label} requires a FeatureCollection containing ${geometryTypes.join(" or ")} geometries.`);
+    }
+  }
+
   /** 拉取远程 GeoJSON；非 2xx 响应抛出带状态码的错误（不静默吞掉）。 */
   private async fetchGeoJson(url: string): Promise<GeoJSON.GeoJSON> {
     const text = await fetchBoundedText(url, {
@@ -2485,28 +2615,7 @@ export abstract class GeoAgentTools {
       initialLayerDefs.map((item) => item.suffix),
     );
     const layerDefs = geojsonLayerDefs(baseId, paint, sourceData);
-    try {
-      this.map.addSource(sourceId, { type: "geojson", data: sourceData });
-      if (!this.map.getSource(sourceId)) throw new Error(`Could not create source ${sourceId}.`);
-      for (const layer of layerDefs) {
-        // 剥掉内部记账用的 suffix 字段，其余直接作为 layer 规格。
-        const { suffix: _suffix, ...layerDefinition } = layer;
-        this.map.addLayer({
-          ...layerDefinition,
-          source: sourceId,
-        } as LayerSpecification);
-        if (!this.map.getLayer(layer.id)) throw new Error(`Could not create layer ${layer.id}.`);
-      }
-      // 所有新资源就绪后才移除旧 overlay；创建失败时旧图层完全不动。
-      if (previousKey) this.removeOverlay(previousKey);
-    } catch (error) {
-      for (const layer of [...layerDefs].reverse()) {
-        if (this.map.getLayer(layer.id)) this.map.removeLayer(layer.id);
-      }
-      if (this.map.getSource(sourceId)) this.map.removeSource(sourceId);
-      throw error;
-    }
-    this.overlays.set(overlay.name, {
+    this.installOverlay({
       kind: "geojson",
       name: overlay.name,
       data: sourceData,
@@ -2514,10 +2623,49 @@ export abstract class GeoAgentTools {
       style,
       sourceIds: [sourceId],
       layerIds: layerDefs.map((item) => item.id),
+      sourceSpecs: { [sourceId]: { type: "geojson", data: sourceData } },
+      layerSpecs: layerDefs.map(({ suffix: _suffix, ...layer }) => ({
+        layer: { ...layer, source: sourceId } as LayerSpecification,
+      })),
     });
     if (overlay.zoomTo) {
       await this.zoomToGeoJsonBounds(geoJsonBounds(sourceData ?? overlay.data));
     }
+  }
+
+  /**
+   * 公交路线专用渲染：一条线路走向折线 + "圆点 + 圈码"站点徽标图层组。
+   * 数据是 buildRouteGeoJson 产出的公交 GeoJSON（kind=route 折线、
+   * kind=station 带圈码属性的站点锚点）；图层规格由 transitRouteLayerDefs
+   * 生成并按同一 overlay 记账，remove_layer/列表/显隐与普通图层一致。
+   */
+  private async addTransitRouteOverlay(name: string, data: GeoJSON.GeoJSON): Promise<void> {
+    await this.waitForMapIdle();
+    this.assertCommandActive();
+    const sourceId = this.uniqueSourceId(`${slug(name)}-source`);
+    const sourceData = normalizeGeoJsonArg(data) ?? { type: "FeatureCollection", features: [] };
+    validateGeoJson(sourceData, this.geoJsonLimits);
+    const previousKey = this.overlayKey(name);
+    if (previousKey) this.requireDestructiveApproval("Layer replacement");
+    // 先按原名探测一次图层组合，只为取得 suffix 集合做整体改名检查。
+    const initialLayerDefs = transitRouteLayerDefs(slug(name));
+    const baseId = this.uniqueLayerBaseId(
+      slug(name),
+      initialLayerDefs.map((item) => item.suffix),
+    );
+    const layerDefs = transitRouteLayerDefs(baseId);
+    this.installOverlay({
+      kind: "geojson",
+      name,
+      data: sourceData,
+      sourceIds: [sourceId],
+      layerIds: layerDefs.map((item) => item.id),
+      sourceSpecs: { [sourceId]: { type: "geojson", data: sourceData } },
+      layerSpecs: layerDefs.map(({ suffix: _suffix, ...layer }) => ({
+        layer: { ...layer, source: sourceId } as LayerSpecification,
+      })),
+    });
+    await this.zoomToGeoJsonBounds(geoJsonBounds(sourceData));
   }
 
   /**
@@ -2539,48 +2687,31 @@ export abstract class GeoAgentTools {
   }): Promise<void> {
     await this.waitForMapIdle();
     this.assertCommandActive();
-    this.removeOverlay(spec.name);
     const sourceId = this.uniqueSourceId(`${slug(spec.name)}-source`);
     const layerId = this.uniqueLayerBaseId(slug(spec.name), [""]);
     const attribution = spec.attribution ?? (spec.kind === "gee" ? "Google Earth Engine" : "");
-    this.map.addSource(sourceId, {
-      type: "raster",
-      tiles: [spec.url],
-      tileSize: 256,
-      attribution,
-    });
-    this.map.addLayer(
-      {
-        id: layerId,
-        type: "raster",
-        source: sourceId,
-        paint: { "raster-opacity": spec.opacity ?? 1 },
-      },
-      spec.beneathUserLayers
-        ? // 插到第一个用户图层之前，保证底图永远垫在用户内容之下。
-          this.firstUserOverlayLayerId(spec.name)
-        : undefined,
-    );
-    const base = {
+    this.installOverlay({
+      kind: spec.kind,
       name: spec.name,
       url: spec.url,
       attribution: spec.attribution,
       sourceIds: [sourceId],
       layerIds: [layerId],
-    };
-    this.overlays.set(
-      spec.name,
-      spec.kind === "basemap"
-        ? {
-            ...base,
-            kind: "basemap",
-            // opacity 存进 style 记录：change_basemap 重放时按它恢复透明度。
-            style: { opacity: spec.opacity ?? 1 },
-          }
-        : spec.kind === "gee"
-          ? { ...base, kind: "gee", geeLayerName: spec.name }
-          : { ...base, kind: "raster" },
-    );
+      sourceSpecs: {
+        [sourceId]: { type: "raster", tiles: [spec.url], tileSize: 256, attribution },
+      },
+      layerSpecs: [{
+        layer: {
+          id: layerId,
+          type: "raster",
+          source: sourceId,
+          paint: { "raster-opacity": spec.opacity ?? 1 },
+        },
+        beforeId: spec.beneathUserLayers ? this.firstUserOverlayLayerId(spec.name) : undefined,
+      }],
+      ...(spec.kind === "basemap" ? { style: { opacity: spec.opacity ?? 1 } } : {}),
+      ...(spec.kind === "gee" ? { geeLayerName: spec.name } : {}),
+    });
   }
 
   /**
@@ -2638,7 +2769,7 @@ export abstract class GeoAgentTools {
 
   /**
    * 添加 native overlay：记录完整的 source/layer 规格（及可选 terrain/sky），
-   * 经 replayNativeOverlay 物化到地图。规格深拷贝入账，样式切换后可原样重放。
+   * 为同名替换分配不冲突的资源 id，统一事务提交；规格深拷贝用于样式重放。
    */
   protected async addNativeOverlay(overlay: {
     name: string;
@@ -2649,70 +2780,150 @@ export abstract class GeoAgentTools {
   }): Promise<void> {
     await this.waitForMapIdle();
     this.assertCommandActive();
-    this.removeOverlay(overlay.name);
-    const sourceSpecs = overlay.sourceSpecs ? this.cloneSpec(overlay.sourceSpecs) : undefined;
-    const layerSpecs = overlay.layerSpecs ? this.cloneSpec(overlay.layerSpecs) : undefined;
-    // allowExisting=false：新添加路径下 source/layer 已存在视为错误（防覆盖）。
-    await this.replayNativeOverlay(
-      {
-        kind: "native",
-        name: overlay.name,
-        sourceIds: Object.keys(sourceSpecs ?? {}),
-        layerIds: layerSpecs?.map((entry) => entry.layer.id) ?? [],
-        sourceSpecs,
-        layerSpecs,
-        terrain: overlay.terrain,
-        sky: overlay.sky,
-      },
-      false,
-    );
+    const previousKey = this.overlayKey(overlay.name);
+    const previous = previousKey ? this.overlays.get(previousKey) : undefined;
+    if (previous) this.requireDestructiveApproval("Layer replacement");
+    // Validate before JSON cloning, which would otherwise coerce NaN/Infinity to null.
+    const preparedSources: Record<string, SourceSpecification> = {};
+    for (const [id, spec] of Object.entries(overlay.sourceSpecs ?? {})) {
+      preparedSources[id] = spec.type === "geojson"
+        ? { ...spec, data: await this.resolveGeoJsonData(spec.data) }
+        : spec;
+    }
+    this.assertCommandActive();
+    const sourceSpecs = this.cloneSpec(preparedSources);
+    const layerSpecs = this.cloneSpec(overlay.layerSpecs ?? []);
+    const terrain = overlay.terrain ? { ...overlay.terrain } : undefined;
+    // A replacement may reuse an old owned source (e.g. 3D buildings).
+    // Stage a copy as well, so removing the old overlay cannot orphan it.
+    const referencedSources = layerSpecs.map(({ layer }) => this.layerSourceId(layer));
+    if (terrain) referencedSources.push(terrain.source);
+    for (const id of referencedSources) {
+      if (id && previous?.sourceIds.includes(id) && !sourceSpecs[id]) {
+        const spec = this.map.getStyle().sources?.[id];
+        if (!spec) throw new Error(`Cannot copy source ${id} for replacement.`);
+        sourceSpecs[id] = this.cloneSpec(spec);
+      }
+    }
+    const sourceIds = new Map<string, string>();
+    const layerIds = new Map<string, string>();
+    const reserveId = (id: string, reserved: Set<string>, exists: (id: string) => unknown): string => {
+      let candidate = id;
+      for (let suffix = 2; reserved.has(candidate) || exists(candidate); suffix++) candidate = `${id}-${suffix}`;
+      reserved.add(candidate);
+      return candidate;
+    };
+    const reservedSources = new Set(Object.keys(sourceSpecs));
+    for (const id of Object.keys(sourceSpecs)) {
+      if (this.map.getSource(id)) {
+        if (!previous?.sourceIds.includes(id)) throw new Error(`Source already exists: ${id}`);
+        sourceIds.set(id, reserveId(id, reservedSources, (candidate) => this.map.getSource(candidate)));
+      }
+    }
+    const reservedLayers = new Set(layerSpecs.map(({ layer }) => layer.id));
+    for (const { layer } of layerSpecs) {
+      if (this.map.getLayer(layer.id)) {
+        if (!previous?.layerIds.includes(layer.id)) throw new Error(`Layer already exists: ${layer.id}`);
+        layerIds.set(layer.id, reserveId(layer.id, reservedLayers, (candidate) => this.map.getLayer(candidate)));
+      }
+    }
+    const stagedSources = Object.fromEntries(Object.entries(sourceSpecs).map(([id, spec]) => [sourceIds.get(id) ?? id, spec]));
+    for (const entry of layerSpecs) {
+      entry.layer.id = layerIds.get(entry.layer.id) ?? entry.layer.id;
+      const source = this.layerSourceId(entry.layer);
+      if (source && "source" in entry.layer) entry.layer.source = sourceIds.get(source) ?? source;
+      if (entry.beforeId) entry.beforeId = layerIds.get(entry.beforeId) ?? entry.beforeId;
+    }
+    if (terrain) terrain.source = sourceIds.get(terrain.source) ?? terrain.source;
+    this.installOverlay({
+      kind: "native", name: overlay.name,
+      sourceIds: Object.keys(stagedSources), layerIds: layerSpecs.map(({ layer }) => layer.id),
+      sourceSpecs: stagedSources, layerSpecs, terrain,
+      sky: overlay.sky ? this.cloneSpec(overlay.sky) : undefined,
+    });
   }
 
-  /**
-   * 把一份 native overlay 规格物化到地图：重建缺失的 source/layer、恢复
-   * terrain/sky，并登记注册表。样式切换重放与新建共用此路径。
-   *
-   * @param overlay - 待物化的 overlay 记录
-   * @param allowExisting - true（重放）时已存在的 source/layer 直接跳过；
-   *                        false（新建）时抛错
-   */
-  private async replayNativeOverlay(overlay: Overlay, allowExisting = true): Promise<void> {
+  /** Replay skips existing host resources; rollback only owns resources created here. */
+  private async replayNativeOverlay(overlay: Overlay): Promise<void> {
     await this.waitForMapIdle();
     this.assertCommandActive();
-    for (const [sourceId, sourceSpec] of Object.entries(overlay.sourceSpecs ?? {})) {
-      if (this.map.getSource(sourceId)) {
-        if (!allowExisting) {
-          throw new Error(`Source already exists: ${sourceId}`);
-        }
-        // 重放路径：样式切换后仍在的 source 无需重建。
-        continue;
+    this.installOverlay(overlay, true);
+  }
+
+  /** Stage and verify all resources before retiring the previous overlay. */
+  private installOverlay(overlay: Overlay, allowExisting = false): void {
+    this.assertCommandActive();
+    const previousKey = this.overlayKey(overlay.name);
+    if (previousKey) this.requireDestructiveApproval("Layer replacement");
+    // Preflight every source before creating even the first resource. Replay uses
+    // this same boundary, so restored sources cannot bypass configured limits.
+    for (const spec of Object.values(overlay.sourceSpecs ?? {})) {
+      if (spec.type === "geojson") {
+        validateGeoJson(spec.data, this.geoJsonLimits);
+        if (spec.cluster) this.validateFeatureCollection(spec.data, ["Point"], "Cluster source");
       }
-      this.map.addSource(sourceId, this.cloneSpec(sourceSpec));
     }
-    for (const { layer, beforeId } of overlay.layerSpecs ?? []) {
-      if (this.map.getLayer(layer.id)) {
-        if (!allowExisting) {
+    const createdSources: string[] = [];
+    const createdLayers: string[] = [];
+    const style = this.map.getStyle() as GeoAgentStyleSnapshot & {
+      terrain?: Overlay["terrain"];
+      sky?: JsonObject;
+    };
+    const oldTerrain = style.terrain ? this.cloneSpec(style.terrain) : undefined;
+    const oldSky = style.sky ? this.cloneSpec(style.sky) : undefined;
+    let terrainAttempted = false;
+    let skyAttempted = false;
+    try {
+      for (const [id, spec] of Object.entries(overlay.sourceSpecs ?? {})) {
+        this.assertCommandActive();
+        if (this.map.getSource(id)) {
+          if (allowExisting) continue;
+          throw new Error(`Source already exists: ${id}`);
+        }
+        // Record before calling the engine: it may mutate and then throw.
+        createdSources.push(id);
+        this.map.addSource(id, this.cloneSpec(spec));
+        if (!this.map.getSource(id)) throw new Error(`Could not create source ${id}.`);
+      }
+      for (const { layer, beforeId } of overlay.layerSpecs ?? []) {
+        this.assertCommandActive();
+        if (this.map.getLayer(layer.id)) {
+          if (allowExisting) continue;
           throw new Error(`Layer already exists: ${layer.id}`);
         }
-        continue;
+        const source = this.layerSourceId(layer);
+        if (source && !this.map.getSource(source)) throw new Error(`Cannot add layer ${layer.id}; source not found: ${source}`);
+        createdLayers.push(layer.id);
+        this.map.addLayer(this.cloneSpec(layer), beforeId && this.map.getLayer(beforeId) ? beforeId : undefined);
+        if (!this.map.getLayer(layer.id)) throw new Error(`Could not create layer ${layer.id}.`);
       }
-      const sourceId = this.layerSourceId(layer);
-      if (sourceId && !this.map.getSource(sourceId)) {
-        throw new Error(`Cannot add layer ${layer.id}; source not found: ${sourceId}`);
+      this.assertCommandActive();
+      if (overlay.terrain) {
+        terrainAttempted = true;
+        this.setTerrain(overlay.terrain);
       }
-      // 记录的 beforeId 可能引用旧 style 的图层（重放发生在 change_basemap
-      // 之后）；与其弄丢整个 overlay，不如丢弃该锚点 —— 原生 MapLibre 上
-      // 添加会静默无效，shim 引擎上则会抛错并丢弃整个 overlay。
-      const effectiveBeforeId = beforeId && this.map.getLayer(beforeId) ? beforeId : undefined;
-      this.map.addLayer(this.cloneSpec(layer), effectiveBeforeId);
+      if (overlay.sky) {
+        skyAttempted = true;
+        this.setSky(overlay.sky);
+      }
+      this.assertCommandActive();
+      if (previousKey) this.removeOverlay(previousKey, false, {
+        terrain: !!overlay.terrain, sky: !!overlay.sky,
+      });
+      this.overlays.set(overlay.name, overlay);
+    } catch (error) {
+      const failures: string[] = [];
+      const cleanup = (action: () => void) => {
+        try { action(); } catch (failure) { failures.push(String(failure)); }
+      };
+      // Restore global state before removing a DEM source it might still reference.
+      if (skyAttempted) cleanup(() => oldSky ? this.setSky(oldSky) : this.clearSky());
+      if (terrainAttempted) cleanup(() => oldTerrain ? this.setTerrain(oldTerrain) : this.clearTerrain());
+      for (const id of createdLayers.reverse()) cleanup(() => { if (this.map.getLayer(id)) this.map.removeLayer(id); });
+      for (const id of createdSources.reverse()) cleanup(() => { if (this.map.getSource(id)) this.map.removeSource(id); });
+      if (failures.length) throw new Error(`${String(error)}; overlay rollback failed: ${failures.join("; ")}`);
+      throw error;
     }
-    if (overlay.terrain) {
-      this.setTerrain(overlay.terrain);
-    }
-    if (overlay.sky) {
-      this.setSky(overlay.sky);
-    }
-    this.overlays.set(overlay.name, overlay);
   }
 
   /**
@@ -2800,6 +3011,8 @@ export abstract class GeoAgentTools {
     if (!name) {
       throw new Error("add_cluster_layer requires name.");
     }
+    const data = normalizeGeoJsonArg(args.data);
+    this.validateFeatureCollection(data, ["Point"], "Cluster layer");
     // 聚合图层组的四个 id：source、聚合圆、计数标注、未聚合点。
     const sourceId = `${slug(name)}-source`;
     const clusterLayerId = `${slug(name)}-clusters`;
@@ -2882,7 +3095,7 @@ export abstract class GeoAgentTools {
       sourceSpecs: {
         [sourceId]: {
           type: "geojson",
-          data: args.data as GeoJSON.GeoJSON,
+          data,
           cluster: true,
           clusterMaxZoom: Number(args.cluster_max_zoom ?? 14),
           clusterRadius: Number(args.cluster_radius ?? 50),
@@ -2891,7 +3104,7 @@ export abstract class GeoAgentTools {
       layerSpecs,
     });
     if (args.fit_bounds !== false) {
-      await this.zoomToGeoJsonBounds(geoJsonBounds(args.data as GeoJSON.GeoJSON));
+      await this.zoomToGeoJsonBounds(geoJsonBounds(data));
     }
   }
 
@@ -2907,6 +3120,8 @@ export abstract class GeoAgentTools {
     if (!Array.isArray(args.color_expression)) {
       throw new Error("add_choropleth_layer requires color_expression.");
     }
+    const data = normalizeGeoJsonArg(args.data);
+    this.validateFeatureCollection(data, ["Polygon", "MultiPolygon"], "Choropleth layer");
     const sourceId = `${slug(name)}-source`;
     const fillLayerId = slug(name);
     const lineLayerId = `${slug(name)}-outline`;
@@ -2917,7 +3132,7 @@ export abstract class GeoAgentTools {
       sourceSpecs: {
         [sourceId]: {
           type: "geojson",
-          data: args.data as GeoJSON.GeoJSON,
+          data,
           generateId: true,
         } as SourceSpecification,
       },
@@ -2947,7 +3162,7 @@ export abstract class GeoAgentTools {
       ],
     });
     if (args.fit_bounds !== false) {
-      await this.zoomToGeoJsonBounds(geoJsonBounds(args.data as GeoJSON.GeoJSON));
+      await this.zoomToGeoJsonBounds(geoJsonBounds(data));
     }
   }
 
