@@ -24,6 +24,36 @@ const reasoningCache = new Map<string, string>();
 /** 最近一次流式响应产生的 reasoning_content；签名未命中时的兜底注入来源。 */
 let latestReasoning = '';
 
+/**
+ * 尚未读完的流式 tap。SDK 在流结束的瞬间就会发起下一轮请求（工具循环），
+ * 而 reasoning 缓存要等 tap 分支解析完才写入；下一次注入前先等这些 tap
+ * 落地，否则会与下一轮请求竞争导致回传缺失（DeepSeek 再报 400）。
+ */
+const pendingTaps = new Set<Promise<void>>();
+
+/** tap 等待上限：SDK 中途放弃读取时 tee 源可能推不完，不能让请求无限等。 */
+const TAP_WAIT_LIMIT_MS = 1500;
+
+/** 登记一个进行中的 tap，结束后自动移除。 */
+function trackTap(tap: Promise<void>): void {
+  pendingTaps.add(tap);
+  void tap.finally(() => pendingTaps.delete(tap));
+}
+
+/** 等待所有进行中的 tap 结束（有上限），再继续处理下一轮请求。 */
+async function waitForPendingTaps(): Promise<void> {
+  if (pendingTaps.size === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, TAP_WAIT_LIMIT_MS);
+  });
+  try {
+    await Promise.race([Promise.all([...pendingTaps]), cap]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /** 缓存容量上限，超出时丢弃最早的条目，防止长会话内存膨胀。 */
 const MAX_CACHE_ENTRIES = 128;
 
@@ -218,6 +248,8 @@ export function withDeepSeekReasoningPassback(
       try {
         const body = JSON.parse(bodyText) as Record<string, unknown>;
         if (!isDeepSeekTarget(url, body)) return baseFetch(input, init);
+        // 先等上一轮流式响应的 tap 解析完成，保证下一轮请求能带上 reasoning_content。
+        await waitForPendingTaps();
         const injected = injectReasoningIntoBody(body);
         requestInit = { ...init, body: JSON.stringify(injected) };
       } catch {
@@ -233,7 +265,7 @@ export function withDeepSeekReasoningPassback(
 
     // 流式响应：tee 一路异步解析，不阻塞调用方的正常消费。
     const [mainStream, tapStream] = response.body.tee();
-    void (async () => {
+    const tapDone = (async () => {
       try {
         const reader = tapStream.getReader();
         const decoder = new TextDecoder();
@@ -270,6 +302,7 @@ export function withDeepSeekReasoningPassback(
         // 解析失败不影响主流程：最坏情况是回传缺失，DeepSeek 会再报同样的 400。
       }
     })();
+    trackTap(tapDone);
     return new Response(mainStream, {
       status: response.status,
       statusText: response.statusText,

@@ -5,6 +5,50 @@ import {
   withDeepSeekReasoningPassback,
 } from '../src/lib/core/llm/deepseek-reasoning-fetch';
 
+describe('tap race', () => {
+  it('waits for the previous stream tap before injecting into the next request', async () => {
+    clearDeepSeekReasoningCacheForTest();
+    let captured: unknown;
+    const wrapped = withDeepSeekReasoningPassback((async (_input, init) => {
+      const body = JSON.parse(String(init?.body));
+      if ((body as { messages: unknown[] }).messages.length > 0) {
+        captured = body;
+        return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } });
+      }
+      // 第一轮：chunk 分两次、间隔 30ms 推送，模拟网络分片；主分支没人读。
+      const encoder = new TextEncoder();
+      const chunks = [
+        'data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: '竞争修复' } }] }) + '\n\n',
+        'data: ' + JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }) + '\n\n',
+      ];
+      let index = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          if (index < chunks.length) controller.enqueue(encoder.encode(chunks[index++]));
+          else controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch);
+
+    // SDK 读完上一轮流后立刻发下一轮：此时响应头已到（tap 已登记），但延迟
+    // 推送的 chunk 还没解析完——不等待 tap 就会漏注入。
+    const first = await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ messages: [] }),
+    });
+    await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok' }] }),
+    });
+    void (await first).body?.cancel();
+
+    const messages = (captured as { messages: Array<Record<string, unknown>> }).messages;
+    expect(messages[0]['reasoning_content']).toBe('竞争修复');
+  });
+});
+
 describe('fallback injection', () => {
   it('injects latest reasoning into the last assistant message when signature misses', async () => {
     clearDeepSeekReasoningCacheForTest();
