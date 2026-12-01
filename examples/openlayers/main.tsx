@@ -18,6 +18,7 @@ import Overlay from 'ol/Overlay';
 import Point from 'ol/geom/Point';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
+import Heatmap from 'ol/layer/Heatmap';
 import XYZ from 'ol/source/XYZ';
 import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
@@ -53,6 +54,8 @@ const openLayersNamespace = {
   Overlay,
   VectorLayer,
   TileLayer,
+  // heatmap 图层（做热力图演示）需要 ol/layer/Heatmap。
+  Heatmap,
   VectorSource,
   XYZ,
   GeoJSON,

@@ -156,3 +156,152 @@ export function parseCssColor(value: unknown): Rgba | null {
   }
   return null;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Heatmap 色带                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** MapLibre 规范里 heatmap-color 的缺省色带（透明蓝 → 红）。 */
+export const DEFAULT_HEATMAP_COLOR: unknown = [
+  'interpolate',
+  ['linear'],
+  ['heatmap-density'],
+  0,
+  'rgba(0, 0, 255, 0)',
+  0.1,
+  'royalblue',
+  0.3,
+  'cyan',
+  0.5,
+  'lime',
+  0.7,
+  'yellow',
+  1,
+  'red',
+];
+
+/** 常见 CSS 命名色；parseCssColor 只认 hex/rgb()，这里补齐色带里常用的名字。 */
+const NAMED_COLORS: Record<string, Rgba> = {
+  black: { r: 0, g: 0, b: 0, a: 1 },
+  silver: { r: 192, g: 192, b: 192, a: 1 },
+  gray: { r: 128, g: 128, b: 128, a: 1 },
+  grey: { r: 128, g: 128, b: 128, a: 1 },
+  white: { r: 255, g: 255, b: 255, a: 1 },
+  maroon: { r: 128, g: 0, b: 0, a: 1 },
+  red: { r: 255, g: 0, b: 0, a: 1 },
+  orange: { r: 255, g: 165, b: 0, a: 1 },
+  gold: { r: 255, g: 215, b: 0, a: 1 },
+  yellow: { r: 255, g: 255, b: 0, a: 1 },
+  lime: { r: 0, g: 255, b: 0, a: 1 },
+  green: { r: 0, g: 128, b: 0, a: 1 },
+  teal: { r: 0, g: 128, b: 128, a: 1 },
+  cyan: { r: 0, g: 255, b: 255, a: 1 },
+  aqua: { r: 0, g: 255, b: 255, a: 1 },
+  navy: { r: 0, g: 0, b: 128, a: 1 },
+  blue: { r: 0, g: 0, b: 255, a: 1 },
+  royalblue: { r: 65, g: 105, b: 225, a: 1 },
+  skyblue: { r: 135, g: 206, b: 235, a: 1 },
+  purple: { r: 128, g: 0, b: 128, a: 1 },
+  fuchsia: { r: 255, g: 0, b: 255, a: 1 },
+  pink: { r: 255, g: 192, b: 203, a: 1 },
+  brown: { r: 165, g: 42, b: 42, a: 1 },
+  tomato: { r: 255, g: 99, b: 71, a: 1 },
+  coral: { r: 255, g: 127, b: 80, a: 1 },
+  salmon: { r: 250, g: 128, b: 114, a: 1 },
+  crimson: { r: 220, g: 20, b: 60, a: 1 },
+  indigo: { r: 75, g: 0, b: 130, a: 1 },
+  violet: { r: 238, g: 130, b: 238, a: 1 },
+  olive: { r: 128, g: 128, b: 0, a: 1 },
+};
+
+/** 解析任意 CSS 颜色（hex / rgb() / rgba() / 常见命名色）；无法解析返回 null。 */
+export function parseAnyCssColor(value: unknown): Rgba | null {
+  const parsed = parseCssColor(value);
+  if (parsed) {
+    return parsed;
+  }
+  if (typeof value === 'string') {
+    const named = NAMED_COLORS[value.trim().toLowerCase()];
+    if (named) {
+      return { ...named };
+    }
+  }
+  return null;
+}
+
+/** Rgba → "rgba(r, g, b, a)" 字符串（分量取整，alpha 保留三位）。 */
+function toCssRgba(color: Rgba): string {
+  const a = Math.round(color.a * 1000) / 1000;
+  return `rgba(${Math.round(color.r)}, ${Math.round(color.g)}, ${Math.round(color.b)}, ${a})`;
+}
+
+/** 两个 Rgba 线性插值。 */
+function lerpRgba(from: Rgba, to: Rgba, t: number): Rgba {
+  const mix = (a: number, b: number): number => a + (b - a) * t;
+  return { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) };
+}
+
+/**
+ * 把 heatmap-color 表达式转成 (density 0..1) → CSS 颜色 的采样函数。
+ * 支持 interpolate(linear | exponential) 与常量颜色；不认识的形态回退
+ * MapLibre 缺省色带。
+ */
+export function heatmapColorSampler(color: unknown): (density: number) => string {
+  if (!Array.isArray(color) || color[0] !== 'interpolate') {
+    const constant = parseAnyCssColor(color);
+    if (constant) {
+      return () => toCssRgba(constant);
+    }
+    return heatmapColorSampler(DEFAULT_HEATMAP_COLOR);
+  }
+  const curve = Array.isArray(color[1]) ? color[1] : ['linear'];
+  const base =
+    curve[0] === 'exponential' && typeof curve[1] === 'number' && curve[1] > 0 ? curve[1] : 1;
+  const stops: Array<{ at: number; color: Rgba }> = [];
+  for (let i = 3; i + 1 < color.length; i += 2) {
+    const at = Number(color[i]);
+    const rgba = parseAnyCssColor(color[i + 1]);
+    if (Number.isFinite(at) && rgba) {
+      stops.push({ at, color: rgba });
+    }
+  }
+  if (stops.length === 0) {
+    return heatmapColorSampler(DEFAULT_HEATMAP_COLOR);
+  }
+  return (density: number): string => {
+    const x = Math.min(1, Math.max(0, density));
+    if (x <= stops[0].at) {
+      return toCssRgba(stops[0].color);
+    }
+    for (let i = 1; i < stops.length; i += 1) {
+      if (x <= stops[i].at) {
+        const prev = stops[i - 1];
+        const next = stops[i];
+        const span = next.at - prev.at;
+        let t = span > 0 ? (x - prev.at) / span : 1;
+        if (base !== 1) {
+          t = Math.pow(t, base);
+        }
+        return toCssRgba(lerpRgba(prev.color, next.color, t));
+      }
+    }
+    return toCssRgba(stops[stops.length - 1].color);
+  };
+}
+
+/** 把色带等距采样成 n 个颜色（ol Heatmap 的 gradient 需要等距数组）。 */
+export function sampleHeatmapGradient(color: unknown, n = 16): string[] {
+  const sample = heatmapColorSampler(color);
+  return Array.from({ length: n }, (_, i) => sample(n > 1 ? i / (n - 1) : 1));
+}
+
+/** 把色带采样成 Leaflet.heat 的 gradient 对象（键为 0..1 的位置，不含 0）。 */
+export function heatmapGradientStops(color: unknown, n = 10): Record<string, string> {
+  const sample = heatmapColorSampler(color);
+  const stops: Record<string, string> = {};
+  for (let i = 1; i <= n; i += 1) {
+    const at = i / n;
+    stops[at.toFixed(2)] = sample(at);
+  }
+  return stops;
+}

@@ -22,6 +22,7 @@ import Map from 'ol/Map';
 import View from 'ol/View';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
+import Heatmap from 'ol/layer/Heatmap';
 import XYZ from 'ol/source/XYZ';
 import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
@@ -55,7 +56,7 @@ import { Circle as CircleStyle, Text } from 'ol/style';
 import { toLonLat, transformExtent } from 'ol/proj';
 function buildOpenLayersNamespace(): Record<string, unknown> {
   return {
-    Feature, Point, Overlay, VectorLayer, TileLayer, VectorSource, XYZ, GeoJSON,
+    Feature, Point, Overlay, VectorLayer, TileLayer, Heatmap, VectorSource, XYZ, GeoJSON,
     Style, Fill, Stroke, CircleStyle, Text, fromLonLat, toLonLat, transformExtent,
   };
 }

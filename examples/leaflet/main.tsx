@@ -12,6 +12,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import L, { type Map as LeafletMap } from 'leaflet';
+// Leaflet.heat 插件：注册 L.heatLayer，GeoAgent 的 heatmap 图层在 Leaflet 上靠它渲染。
+import 'leaflet.heat';
 import { GeoAgentPanel } from '@/react';
 import { ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';

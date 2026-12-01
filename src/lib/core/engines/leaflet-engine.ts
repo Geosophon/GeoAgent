@@ -30,6 +30,7 @@ import {
   cloneJson,
   emptyFeatureCollection,
   escapeHtml,
+  heatmapGradientStops,
   isRecord,
   normalizeCorner,
   parseCssColor,
@@ -160,6 +161,14 @@ interface LeafletFactory {
     bounds: unknown,
     options?: Record<string, unknown>,
   ): TileLayerLike;
+  /**
+   * Leaflet.heat 插件的工厂（L.heatLayer）。可选：只有 heatmap 图层需要它，
+   * 宿主未加载插件时其它功能不受影响。
+   */
+  heatLayer?(
+    points: Array<[number, number, number]>,
+    options?: Record<string, unknown>,
+  ): LeafletLayerLike;
 }
 
 /**
@@ -1029,6 +1038,29 @@ class ShimSource {
 
 /** 依赖 GeoJSON 数据源的矢量图层类型清单，物化与命中测试都按此分支。 */
 const GEOJSON_LAYER_TYPES = ["fill", "line", "circle", "symbol"];
+
+/**
+ * 取点要素的 [lng, lat]；heatmap 只渲染点（与 MapLibre 一致），
+ * 非点几何返回 null。MultiPoint 取第一个坐标。
+ */
+function pointCoordinateOf(feature: GeoJSON.Feature): [number, number] | null {
+  const geometry = feature.geometry;
+  if (!geometry) {
+    return null;
+  }
+  const raw =
+    geometry.type === "Point"
+      ? geometry.coordinates
+      : geometry.type === "MultiPoint"
+        ? geometry.coordinates[0]
+        : null;
+  if (!Array.isArray(raw) || raw.length < 2) {
+    return null;
+  }
+  const lng = Number(raw[0]);
+  const lat = Number(raw[1]);
+  return Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : null;
+}
 
 /**
  * Leaflet 引擎 shim：在真实 L.Map 之上呈现 GeoAgent 工具所需的
@@ -1994,6 +2026,21 @@ export class LeafletMapShim implements GeoAgentMapSurface {
       entry.leaflet = geoLayer;
       return;
     }
+    // heatmap → Leaflet.heat 插件（L.heatLayer）：点要素按 heatmap-weight 加权。
+    if (type === "heatmap") {
+      if (!source || source.type !== "geojson") {
+        throw new Error(
+          `heatmap layers on the Leaflet engine require a geojson source${sourceId ? ` (source "${sourceId}" is ${source?.type ?? "missing"})` : ""}.`,
+        );
+      }
+      if (typeof this.factory.heatLayer !== "function") {
+        throw new Error(
+          "heatmap layers on the Leaflet engine require the Leaflet.heat plugin: import 'leaflet.heat' (so L.heatLayer exists) before mounting GeoAgent.",
+        );
+      }
+      entry.leaflet = this.materializeHeatmap(entry, source);
+      return;
+    }
     // 3D 挤出体是 Leaflet 明确不支持的能力，抛错而非静默忽略。
     if (type === "fill-extrusion") {
       throw new Error(
@@ -2004,6 +2051,63 @@ export class LeafletMapShim implements GeoAgentMapSurface {
     throw new Error(
       `Layer type "${type}" is not supported by the Leaflet engine.`,
     );
+  }
+
+  /**
+   * 物化 heatmap 图层：逐点求值 heatmap-weight（常量或数据驱动表达式）并乘以
+   * heatmap-intensity 作为 Leaflet.heat 的点权重；半径取 heatmap-radius，
+   * 色带由 heatmap-color 采样；整体不透明度在挂载时经画布 CSS 透明度模拟。
+   */
+  private materializeHeatmap(
+    entry: ShimLayerEntry,
+    source: ShimSource,
+  ): LeafletLayerLike {
+    const spec = entry.spec;
+    const paint = isRecord(spec.paint) ? spec.paint : {};
+    const zoom = this.raw.getZoom();
+    const layerContext = this.featureContext(undefined, zoom);
+    const radius = Math.max(1, this.numberValue(paint["heatmap-radius"], layerContext, 30));
+    const intensity = this.numberValue(paint["heatmap-intensity"], layerContext, 1);
+    const points: Array<[number, number, number]> = [];
+    for (const feature of source.resolvedFeatures()) {
+      const coordinate = pointCoordinateOf(feature);
+      // 与 MapLibre 一致：只渲染通过 filter 的点要素。
+      if (!coordinate || !this.featurePassesFilter(spec, feature, zoom)) {
+        continue;
+      }
+      const weight = this.numberValue(
+        paint["heatmap-weight"],
+        this.featureContext(feature, zoom),
+        1,
+      );
+      points.push([coordinate[1], coordinate[0], Math.max(0, weight) * intensity]);
+    }
+    return this.factory.heatLayer!(points, {
+      pane: entry.paneName ?? undefined,
+      radius,
+      // Leaflet.heat 的 blur 是对半径的羽化；MapLibre 无对应项，取半径一半。
+      blur: Math.max(1, Math.round(radius / 2)),
+      minOpacity: 0.05,
+      maxZoom: 18,
+      gradient: heatmapGradientStops(paint["heatmap-color"]),
+    });
+  }
+
+  /**
+   * Leaflet.heat 没有整体不透明度选项：按 heatmap-opacity 设置画布的 CSS
+   * 透明度（画布在图层挂载时才创建，所以放在 syncVisibility 里调用）。
+   */
+  private applyHeatmapOpacity(entry: ShimLayerEntry): void {
+    if (String(entry.spec.type ?? "") !== "heatmap" || !entry.leaflet) {
+      return;
+    }
+    const paint = isRecord(entry.spec.paint) ? entry.spec.paint : {};
+    const opacity = this.staticNumber(paint, "heatmap-opacity", 1);
+    const canvas = (entry.leaflet as unknown as { _canvas?: { style?: CSSStyleDeclaration } })
+      ._canvas;
+    if (canvas?.style) {
+      canvas.style.opacity = String(Math.min(1, Math.max(0, opacity)));
+    }
   }
 
   /**
@@ -2052,6 +2156,7 @@ export class LeafletMapShim implements GeoAgentMapSurface {
     if (this.isVisibleNow(entry)) {
       if (!this.raw.hasLayer(entry.leaflet)) {
         this.raw.addLayer(entry.leaflet);
+        this.applyHeatmapOpacity(entry);
       }
     } else if (this.raw.hasLayer(entry.leaflet)) {
       this.raw.removeLayer(entry.leaflet);

@@ -9,9 +9,10 @@
  * OpenLayersMapShim 负责弥合这一差距。它维护一份类 Style Spec 的
  * source/layer 注册表，把它们物化成真实的 ol 图层（VectorLayer 配样式
  * 函数求值 MapLibre 表达式，raster 走 XYZ 的 TileLayer），并暴露工具
- * 会调用的 maplibregl.Map API 子集。OpenLayers 确实缺失的能力（globe
- * projection、terrain、sky、fill-extrusion/heatmap 图层、canvas 截图）
- * 会抛出明确的错误而不是静默失败 —— 与 README 为 mapbox-gl 和
+ * 会调用的 maplibregl.Map API 子集。heatmap 图层经宿主命名空间提供的
+ * ol/layer/Heatmap 物化。OpenLayers 确实缺失的能力（globe projection、
+ * terrain、sky、fill-extrusion 图层、canvas 截图）会抛出明确的错误而不是
+ * 静默失败 —— 与 README 为 mapbox-gl 和
  * Leaflet 宿主约定的契约一致。
  *
  * 本文件不 import "ol"；由宿主传入自己的命名空间：
@@ -35,6 +36,7 @@ import {
   isRecord,
   normalizeCorner,
   parseCssColor,
+  sampleHeatmapGradient,
   sanitizeCssColor,
 } from "./shared";
 import {
@@ -169,6 +171,7 @@ export interface OpenLayersMapLike {
  *     GeoJSON,                                       // ol/format/GeoJSON
  *     Style, Fill, Stroke, CircleStyle: Circle, Text,// ol/style/*
  *     fromLonLat, toLonLat, transformExtent,         // ol/proj
+ *     Heatmap,                                       // ol/layer/Heatmap（可选，heatmap 图层需要）
  *   };
  */
 export interface OpenLayersNamespace {
@@ -187,6 +190,8 @@ export interface OpenLayersNamespace {
   Stroke: new (options?: Record<string, unknown>) => unknown;
   CircleStyle: new (options?: Record<string, unknown>) => unknown;
   Text: new (options?: Record<string, unknown>) => unknown;
+  /** ol/layer/Heatmap。可选：只有 heatmap 图层需要它。 */
+  Heatmap?: new (options?: Record<string, unknown>) => OpenLayersLayerLike;
   fromLonLat: (coordinate: number[]) => number[];
   toLonLat: (coordinate: number[]) => number[];
   transformExtent: (
@@ -946,9 +951,9 @@ export class OpenLayersMapShim implements GeoAgentMapSurface {
     }
     const type = String(spec.type ?? "");
     // 先限定支持的图层类型，不支持的直接报错并列出可选项。
-    if (!GEOJSON_LAYER_TYPES.includes(type) && type !== "raster") {
+    if (!GEOJSON_LAYER_TYPES.includes(type) && type !== "raster" && type !== "heatmap") {
       throw new Error(
-        `The OpenLayers engine does not support "${type || "unknown"}" layers (layer "${id}"). Supported types: ${[...GEOJSON_LAYER_TYPES, "raster"].join(", ")}.`,
+        `The OpenLayers engine does not support "${type || "unknown"}" layers (layer "${id}"). Supported types: ${[...GEOJSON_LAYER_TYPES, "raster", "heatmap"].join(", ")}.`,
       );
     }
     // 图层必须挂在一个已注册的数据源上。
@@ -992,11 +997,16 @@ export class OpenLayersMapShim implements GeoAgentMapSurface {
           `Cannot add ${type} layer ${id}; source ${sourceId} is not a GeoJSON source.`,
         );
       }
-      // 矢量：VectorLayer 挂 VectorSource，样式由 styleFor 逐要素求值。
-      entry.olLayer = new this.ns.VectorLayer({
-        source: source.vectorSource,
-        style: (feature: OpenLayersFeatureLike) => this.styleFor(entry, feature),
-      });
+      if (type === "heatmap") {
+        // heatmap：ol/layer/Heatmap 挂同一 VectorSource，权重函数逐要素求值。
+        entry.olLayer = this.createHeatmapLayer(entry, source);
+      } else {
+        // 矢量：VectorLayer 挂 VectorSource，样式由 styleFor 逐要素求值。
+        entry.olLayer = new this.ns.VectorLayer({
+          source: source.vectorSource,
+          style: (feature: OpenLayersFeatureLike) => this.styleFor(entry, feature),
+        });
+      }
     }
     // 初始可见性立即同步到 ol。
     entry.olLayer.setVisible(entry.visible);
@@ -1076,9 +1086,95 @@ export class OpenLayersMapShim implements GeoAgentMapSurface {
     // 瓦片透明度可原地生效；矢量样式靠 changed() 触发重绘。
     if (entry.type === "raster" && property === "raster-opacity") {
       entry.olLayer?.setOpacity(clamp01(Number(value)));
+    } else if (entry.type === "heatmap") {
+      // Heatmap 的半径/模糊/色带/权重都是构造参数，paint 变化需重建图层。
+      this.rebuildHeatmapLayer(entry);
     } else {
       entry.olLayer?.changed();
     }
+  }
+
+  /**
+   * 物化 heatmap 图层：ol/layer/Heatmap 挂 geojson 数据源的 VectorSource；
+   * heatmap-weight（常量或表达式）× heatmap-intensity 折算为 0..1 的权重，
+   * radius/blur 取 heatmap-radius，色带由 heatmap-color 等距采样，
+   * 不透明度取 heatmap-opacity。权重函数在求值时读取最新 spec，filter 也生效。
+   */
+  private createHeatmapLayer(entry: OlShimLayer, source: OlShimSource): OpenLayersLayerLike {
+    const Heatmap = this.ns.Heatmap;
+    if (typeof Heatmap !== "function") {
+      throw new Error(
+        `Cannot add heatmap layer ${entry.id}: the OpenLayers engine needs ol/layer/Heatmap. Add Heatmap (import Heatmap from "ol/layer/Heatmap") to the mapEngine.namespace.`,
+      );
+    }
+    if (!source.vectorSource) {
+      throw new Error(
+        `Cannot add heatmap layer ${entry.id}; source ${source.id} is not a GeoJSON source.`,
+      );
+    }
+    const layerContext: ExpressionContext = {
+      properties: {},
+      geometryType: "Point",
+      zoom: this.getZoom(),
+      id: undefined,
+    };
+    const paintAt = (): Record<string, unknown> =>
+      isRecord(entry.spec.paint) ? entry.spec.paint : {};
+    const radius = Math.max(1, numberValueFrom(paintAt()["heatmap-radius"], layerContext, 30));
+    const intensity = numberValueFrom(paintAt()["heatmap-intensity"], layerContext, 1);
+    return new Heatmap({
+      source: source.vectorSource,
+      radius,
+      // ol 的 blur 与半径同量纲；MapLibre 无对应项，取半径一半。
+      blur: Math.max(1, Math.round(radius / 2)),
+      gradient: sampleHeatmapGradient(paintAt()["heatmap-color"]),
+      opacity: clamp01(numberValueFrom(paintAt()["heatmap-opacity"], layerContext, 1)),
+      // ol 只接受 0..1 的权重：heatmap-weight × intensity 后夹到 [0, 1]。
+      weight: (feature: OpenLayersFeatureLike): number => {
+        const context = this.featureContextOf(feature);
+        const spec = entry.spec;
+        if (
+          spec.filter !== undefined &&
+          spec.filter !== null &&
+          !expressionTruthy(evaluateExpression(spec.filter, context))
+        ) {
+          return 0;
+        }
+        const weight = numberValueFrom(paintAt()["heatmap-weight"], context, 1);
+        return Math.min(1, Math.max(0, weight) * intensity);
+      },
+    });
+  }
+
+  /** 重建 heatmap 图层（paint 变化后）：换新实例并按注册表顺序重新挂载。 */
+  private rebuildHeatmapLayer(entry: OlShimLayer): void {
+    const source = this.sources.get(entry.source);
+    if (!source) {
+      return;
+    }
+    if (entry.olLayer) {
+      this.raw.getLayers().remove(entry.olLayer);
+    }
+    entry.olLayer = this.createHeatmapLayer(entry, source);
+    entry.olLayer.setVisible(entry.visible);
+    this.syncLayerOrder();
+  }
+
+  /** 由 ol 要素构造表达式上下文（属性剔除 geometry 引用，与 styleFor 一致）。 */
+  private featureContextOf(feature: OpenLayersFeatureLike): ExpressionContext {
+    const properties: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(feature.getProperties() ?? {})) {
+      if (key !== "geometry") {
+        properties[key] = value;
+      }
+    }
+    const geometry = feature.getGeometry();
+    return {
+      properties,
+      geometryType: geometry ? normalizeGeometryType(geometry.getType()) : "",
+      zoom: this.getZoom(),
+      id: feature.getId(),
+    };
   }
 
   /**
