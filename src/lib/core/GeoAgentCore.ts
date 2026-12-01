@@ -12,6 +12,7 @@ import {
 } from '@strands-agents/sdk';
 import { t, type GeoAgentMessageKey } from '../i18n';
 import { fetchBoundedText } from '../utils/request';
+import { withDeepSeekReasoningPassback } from './llm/deepseek-reasoning-fetch';
 import { resolveMapContainer } from './map-container';
 import { validateMapBinding, type GeoAgentMapFor, type GeoAgentMapKind, type GeoAgentOptionsFor } from './map-binding';
 import { DEFAULT_BASEMAPS, type GeoAgentTools } from './tools/geoagent-tools';
@@ -1496,6 +1497,9 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
           // 浏览器端直连需要显式放行 SDK 的“仅在服务端使用”限制。
           dangerouslyAllowBrowser: true,
           baseURL: this.normalizeBaseUrl(baseUrl),
+          // DeepSeek 思考模式要求把 assistant 的 reasoning_content 传回 API，
+          // 而 strands SDK 的 chat 适配器会丢弃它；在 fetch 层透明补齐。
+          fetch: withDeepSeekReasoningPassback(),
         },
       });
     }
