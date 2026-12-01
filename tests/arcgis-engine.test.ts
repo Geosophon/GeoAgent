@@ -1055,9 +1055,9 @@ describe('plan_transit badge rendering on ArcGIS', () => {
       // 站点锚点：起点/换乘/终点，换乘站相邻去重 → 3 个徽标。
       expect(circle!.geometryType).toBe('point');
       expect(circle!.source).toHaveLength(3);
-      // 徽标 symbol：直径 13px（半径 6.5）、1.5px 白描边（fake symbol 存 .options）。
+      // 徽标 symbol：直径 6.5px（半径 3.25）、1.5px 白描边（fake symbol 存 .options）。
       const badge = circle!.source[0].symbol as { options: { size: number; outline: { options: { width: number } } } };
-      expect(badge.options.size).toBe(13);
+      expect(badge.options.size).toBe(6.5);
       expect(badge.options.outline.options.width).toBe(1.5);
       // 圈码编号：TextSymbol 文案 ①②③、白色、7px。
       expect(label!.source).toHaveLength(3);
@@ -1067,7 +1067,8 @@ describe('plan_transit badge rendering on ArcGIS', () => {
       expect(texts).toEqual(['①', '②', '③']);
       const textSymbol = label!.source[0].symbol as { options: { color: string; font: { size: number } } };
       expect(textSymbol.options.color).toBe('#ffffff');
-      expect(textSymbol.options.font.size).toBe(7);
+      // esri TextSymbol 有字号下限 4：3.5px 请求被抬到 4，保证可读。
+      expect(textSymbol.options.font.size).toBe(4);
     } finally {
       vi.unstubAllGlobals();
       view.cleanup();

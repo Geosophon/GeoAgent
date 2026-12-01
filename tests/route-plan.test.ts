@@ -251,10 +251,12 @@ describe('transitRouteLayerDefs', () => {
     const [line, circle, label] = defs;
     expect(line.id).toBe('bus-route-line');
     expect(line.filter).toEqual(['==', ['get', 'kind'], 'route']);
+    // 折线红色，徽标深蓝。
+    expect(line.paint['line-color']).toBe('#ff0000');
     expect(circle.id).toBe('bus-route-station-circle');
     expect(circle.paint).toEqual({
-      'circle-radius': 6.5,
-      'circle-color': '#ff0000',
+      'circle-radius': 3.25,
+      'circle-color': '#1c4f9c',
       'circle-stroke-color': '#ffffff',
       'circle-stroke-width': 1.5,
     });
@@ -266,7 +268,7 @@ describe('transitRouteLayerDefs', () => {
     expect(label.layout).toEqual({
       'symbol-placement': 'point',
       'text-field': ['get', 'seq'],
-      'text-size': 7,
+      'text-size': 3.5,
       'text-anchor': 'center',
       'text-offset': [0, 0],
       'text-allow-overlap': true,

@@ -732,14 +732,16 @@ export function geojsonLayerDefs(
   return layerDefs;
 }
 
-/** 公交线路的统一红色：折线与所有站点徽标共用，不按类别区分色系。 */
-export const TRANSIT_BADGE_COLOR = "#ff0000";
+/** 公交线路折线的统一红色。 */
+export const TRANSIT_LINE_COLOR = "#ff0000";
+/** 站点徽标的统一深蓝填充色（所有徽标共用，不按类别区分色系）。 */
+export const TRANSIT_BADGE_COLOR = "#1c4f9c";
 
 /**
  * 公交路线专用图层定义：单条折线 + "圆点 + 圈码"站点徽标，共三层。
  *
  * - line：线路走向折线（kind=route），置于底图之上（由 overlay 插入顺序保证）。
- * - station-circle：站点徽标圆点（kind=station）——半径 6.5px、深蓝填充、
+ * - station-circle：站点徽标圆点（kind=station）——半径 3.25px、深蓝填充、
  *   1.5px 白描边；circle/symbol 都是屏幕像素恒定尺寸，缩放时大小不变，
  *   位置始终锚定站点经纬度。
  * - station-label：徽标内站序圈码（①②③…，数据层已写进 seq 属性），
@@ -756,7 +758,7 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       type: "line",
       filter: ["==", ["get", "kind"], "route"],
       paint: {
-        "line-color": TRANSIT_BADGE_COLOR,
+        "line-color": TRANSIT_LINE_COLOR,
         "line-width": 3,
         "line-opacity": 0.9,
       },
@@ -767,7 +769,7 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       type: "circle",
       filter: ["==", ["get", "kind"], "station"],
       paint: {
-        "circle-radius": 6.5,
+        "circle-radius": 3.25,
         "circle-color": TRANSIT_BADGE_COLOR,
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 1.5,
@@ -781,7 +783,7 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       layout: {
         "symbol-placement": "point",
         "text-field": ["get", "seq"],
-        "text-size": 7,
+        "text-size": 3.5,
         "text-anchor": "center",
         "text-offset": [0, 0],
         "text-allow-overlap": true,
