@@ -894,6 +894,98 @@ describe("GeoAgentControl", () => {
     map.cleanup();
   });
 
+
+  it("fills the panel height to the map when fitPanelHeight is enabled", () => {
+    const map = new MockMap();
+    const control = new GeoAgentControl({ fitPanelHeight: true });
+    const container = control.onAdd(map as never);
+    map.controlStack.appendChild(container);
+    const panel = map.mapContainer.querySelector<HTMLElement>(".geoagent-panel")!;
+    const button = map.mapContainer.querySelector<HTMLElement>(".geoagent-control-toggle")!;
+
+    // 模拟布局：地图 800x600，切换按钮位于左上 (10,10)-(40,40)。
+    const mapRect = { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 } as DOMRect;
+    const buttonRect = { top: 10, bottom: 40, left: 10, right: 40, width: 30, height: 30 } as DOMRect;
+    const mapSpy = vi.spyOn(map.mapContainer, "getBoundingClientRect").mockReturnValue(mapRect);
+    const buttonSpy = vi.spyOn(button, "getBoundingClientRect").mockReturnValue(buttonRect);
+
+    // 折叠状态下不设置高度。
+    expect(panel.style.height).toBe("");
+    control.expand();
+    // 可用高度 = 600 - (40 + 5) - 5 = 550。
+    expect(panel.style.height).toBe("550px");
+    expect(control.getState().panelHeight).toBe(550);
+
+    // 窗口变化后随地图高度重算。
+    mapSpy.mockReturnValue({ ...mapRect, height: 400, bottom: 400 } as DOMRect);
+    window.dispatchEvent(new Event("resize"));
+    expect(panel.style.height).toBe("350px");
+
+    mapSpy.mockRestore();
+    buttonSpy.mockRestore();
+    control.onRemove();
+    map.cleanup();
+  });
+
+  it("leaves the panel content-sized when fitPanelHeight is off", () => {
+    const map = new MockMap();
+    const control = new GeoAgentControl();
+    const container = control.onAdd(map as never);
+    map.controlStack.appendChild(container);
+    const panel = map.mapContainer.querySelector<HTMLElement>(".geoagent-panel")!;
+    const button = map.mapContainer.querySelector<HTMLElement>(".geoagent-control-toggle")!;
+    const mapSpy = vi.spyOn(map.mapContainer, "getBoundingClientRect").mockReturnValue(
+      { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600 } as DOMRect,
+    );
+    const buttonSpy = vi.spyOn(button, "getBoundingClientRect").mockReturnValue(
+      { top: 10, bottom: 40, left: 10, right: 40, width: 30, height: 30 } as DOMRect,
+    );
+
+    control.expand();
+    expect(panel.style.height).toBe("");
+    expect(control.getState().panelHeight).toBeUndefined();
+
+    mapSpy.mockRestore();
+    buttonSpy.mockRestore();
+    control.onRemove();
+    map.cleanup();
+  });
+
+  it("keeps the prompt usable while running and refocuses it after the run", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem("web-geoagent.baseUrl.openai-compatible", "https://llm.example.com/v1");
+    sessionStorage.setItem("web-geoagent.model.openai-compatible", "local-model");
+    const map = new MockMap();
+    const control = new GeoAgentControl({
+      apiKeys: { "openai-compatible": "sk-test" },
+      collapsed: false,
+    });
+    const container = control.onAdd(map as never);
+    map.controlStack.appendChild(container);
+    const prompt = map.mapContainer.querySelector<HTMLTextAreaElement>(".geoagent-prompt")!;
+    expect(prompt.disabled).toBe(false);
+
+    // jsdom 没有 AbortSignal.any，SDK 会在发请求前抛错并结束运行；这里只
+    // 关心 busy -> idle 的边沿：运行期间输入框保持可用，结束后焦点回到输入框。
+    prompt.focus();
+    prompt.value = "Zoom to Wuhan";
+    prompt.dispatchEvent(new Event("input", { bubbles: true }));
+    prompt.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(control.getState().busy).toBe(true);
+    expect(prompt.disabled).toBe(false);
+    // 模拟运行期间焦点被移走（如用户点了 Send 按钮后按钮被禁用）。
+    prompt.blur();
+    expect(document.activeElement).not.toBe(prompt);
+    await vi.waitFor(() => expect(control.getState().busy).toBe(false));
+    expect(prompt.disabled).toBe(false);
+    expect(document.activeElement).toBe(prompt);
+
+    control.onRemove();
+    map.cleanup();
+  });
+
   it("cycles through prompt history with up and down arrows", async () => {
     const map = new MockMap();
     const control = new GeoAgentControl();

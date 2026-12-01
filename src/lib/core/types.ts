@@ -79,6 +79,14 @@ export interface GeoAgentControlOptions {
   panelHeight?: number;
 
   /**
+   * 面板高度是否跟随地图容器自适应：展开时填满切换按钮到地图底边之间的
+   * 可用高度，窗口/地图尺寸变化时自动重算，对话区因此可以随页面延展。
+   * 开启后忽略 `panelHeight`；拖拽手柄仍可用，但下次布局变化会重新填满。
+   * @default false
+   */
+  fitPanelHeight?: boolean;
+
+  /**
    * 可调整面板的最小高度（像素）。
    * @default 320
    */

@@ -429,6 +429,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       panelMinWidth: options.panelMinWidth ?? 320,
       panelMaxWidth: options.panelMaxWidth ?? 720,
       panelHeight: options.panelHeight,
+      fitPanelHeight: options.fitPanelHeight ?? false,
       panelMinHeight: options.panelMinHeight ?? 320,
       panelMaxHeight: options.panelMaxHeight ?? 2000,
       className: options.className ?? '',

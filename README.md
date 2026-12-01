@@ -240,6 +240,7 @@ provides a language dropdown that persists the choice in `localStorage`
 | `panelWidth`                   | `number`                                                       | `390`                 |
 | `panelMinWidth`                | `number`                                                       | `320`                 |
 | `panelMaxWidth`                | `number`                                                       | `720`                 |
+| `fitPanelHeight`               | `boolean`                                                      | `false`               |
 | `className`                    | `string`                                                       | `''`                  |
 | `locale`                       | `'en' \| 'zh-CN'`                                              | `'en'`                |
 | `defaultProvider`              | `GeoAgentProviderId`                                           | `'openai-responses'`  |

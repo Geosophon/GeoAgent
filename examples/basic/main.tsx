@@ -89,6 +89,8 @@ function BasicExample() {
           title: 'GeoAgent（MapLibre GL）',
           locale,
           collapsed: false,
+          // 面板高度跟随地图容器：对话区随页面自适应延展，而不是按内容撑开。
+          fitPanelHeight: true,
           defaultBaseUrl: llm.baseUrl,
           defaultApiKey: llm.apiKey,
           defaultModel: llm.model,

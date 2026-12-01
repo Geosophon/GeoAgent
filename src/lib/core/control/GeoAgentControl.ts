@@ -95,6 +95,9 @@ export class GeoAgentControl implements IControl {
   private suggestionBlurTimer: ReturnType<typeof setTimeout> | null = null;
   // 上一次控件刷新时 agent 是否已配置完成；用于在配置首次完成时收起设置区。
   private wasConfigured = false;
+  // 上一次控件刷新时 agent 是否在运行；用于识别「一轮对话结束」的边沿并把
+  // 焦点还给 prompt 输入框。
+  private wasBusy = false;
   // 流式 markdown 渲染的合帧缓冲：entryId → 最新内容。每个文本增量都全量
   // 重跑 marked + DOMPurify 是 O(n²)，合帧成每帧最多渲染一轮（取每个条目
   // 的最新内容）。
@@ -307,6 +310,8 @@ export class GeoAgentControl implements IControl {
     this.core.on('expand', () => {
       this.panel?.classList.add('expanded');
       this.updatePanelPosition();
+      // 用户主动展开面板即准备输入：直接把焦点放进 prompt，省去一次点击。
+      this.refocusPrompt();
     });
     this.core.on('statechange', () => {
       this.syncUiFromState();
@@ -1001,7 +1006,9 @@ export class GeoAgentControl implements IControl {
     const configured = this.core.isConfigured();
     // 配置完成前 prompt 输入框与 Send 按钮保持锁定，避免用户写下无处发送的消息。
     const blocked = !configured;
-    this.ui.prompt.disabled = state.busy || blocked;
+    // 运行期间输入框保持可用：用户可以继续编辑下一条消息（Send 仍禁用，
+    // busy 时的 Enter 为空操作），焦点也不会因 disabled 而丢失。
+    this.ui.prompt.disabled = blocked;
     this.ui.prompt.placeholder = blocked
       ? this.core.blockedPromptHint(configured)
       : this.core.translate('promptPlaceholder');
@@ -1024,6 +1031,11 @@ export class GeoAgentControl implements IControl {
     // 刷新空闲徽标但不覆盖瞬态状态：配置编辑能在徽标未展示 Running/Copied
     // 时翻转 Ready/Setup。
     this.core.applyIdleStatus();
+    // 一轮对话结束（busy -> idle）时把焦点还给 prompt，用户无需再用鼠标点选。
+    if (this.wasBusy && !state.busy) {
+      this.refocusPrompt();
+    }
+    this.wasBusy = state.busy;
   }
 
   // ------------------------------------------------------ 模型 combobox UI
@@ -1271,5 +1283,55 @@ export class GeoAgentControl implements IControl {
         this.panel.style.right = `${buttonRight}px`;
         break;
     }
+
+    this.fitPanelHeightToMap(mapRect, buttonRect, position, panelGap);
+  }
+
+  /**
+   * `fitPanelHeight` 模式：让面板高度填满切换按钮与地图底边之间的可用空间，
+   * 页面/地图尺寸变化时随之重算，使对话区自适应延展而不是按内容撑开。
+   * 无布局信息（jsdom 等 rect 全为 0）时跳过。
+   */
+  private fitPanelHeightToMap(
+    mapRect: DOMRect,
+    buttonRect: DOMRect,
+    position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
+    panelGap: number,
+  ): void {
+    if (!this.options.fitPanelHeight || mapRect.height <= 0) {
+      return;
+    }
+    // top-* 停靠角：面板上沿在按钮下方；bottom-* 停靠角：面板底边在按钮上方，
+    // 可用高度 = 地图高度 - 按钮侧偏移 - 另一侧的留白。
+    const buttonOffset = position.startsWith('top-')
+      ? buttonRect.bottom - mapRect.top + panelGap
+      : mapRect.bottom - buttonRect.top + panelGap;
+    const available = mapRect.height - buttonOffset - panelGap;
+    if (available <= 0) {
+      return;
+    }
+    // 经核心 setState 钳制到 [panelMinHeight, panelMaxHeight] 并镜像到面板 DOM。
+    this.setState({ panelHeight: available });
+  }
+
+  /**
+   * 把焦点放进 prompt 输入框（不滚动页面）。面板折叠、输入框被锁定，或用户
+   * 正在面板内编辑其它字段（API Key、模型名等）时不抢焦点。
+   */
+  private refocusPrompt(): void {
+    if (!this.ui || !this.panel || this.state.collapsed || this.ui.prompt.disabled) {
+      return;
+    }
+    const active = document.activeElement;
+    const editingOtherField =
+      active !== null &&
+      active !== document.body &&
+      active !== this.ui.prompt &&
+      this.panel.contains(active) &&
+      /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+    if (editingOtherField) {
+      return;
+    }
+    this.ui.prompt.focus({ preventScroll: true });
   }
 }

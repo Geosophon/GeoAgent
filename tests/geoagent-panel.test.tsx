@@ -166,6 +166,53 @@ describe('GeoAgentPanel configuration flow', () => {
     cleanup();
   });
 
+  it('keeps the prompt enabled while running and refocuses it after the run', async () => {
+    sessionStorage.setItem('web-geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
+    sessionStorage.setItem('web-geoagent.model.openai-compatible', 'local-model');
+    const { map, cleanup } = createMockMap();
+    render(<GeoAgentPanel map={map} collapsed={false} />);
+
+    // 先完成配置（提交 API key），让 prompt 解锁。
+    const apiKey = screen.getByTestId('geoagent-api-key') as HTMLInputElement;
+    fireEvent.change(apiKey, { target: { value: 'sk-panel-test' } });
+    fireEvent.keyDown(apiKey, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByTestId('geoagent-status').textContent).toBe('Ready');
+    });
+
+    // 用可释放的生成器把运行卡在中间，以便观察运行期间与结束后的焦点。
+    let release!: () => void;
+    streamMock.mockImplementationOnce(
+      () =>
+        (async function* () {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          yield { type: 'agentResultEvent', result: { toString: () => 'done' } };
+        })(),
+    );
+
+    const prompt = screen.getByTestId('geoagent-prompt') as HTMLTextAreaElement;
+    prompt.focus();
+    fireEvent.change(prompt, { target: { value: 'Zoom' } });
+    fireEvent.keyDown(prompt, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByTestId('geoagent-status').textContent).toBe('Running');
+    });
+    // 运行期间输入框保持可用，不会被 disabled 打断编辑。
+    expect(prompt.disabled).toBe(false);
+    // 模拟焦点被移走（如用户点了 Send 按钮后按钮被禁用）。
+    prompt.blur();
+    expect(document.activeElement).not.toBe(prompt);
+
+    release();
+    await waitFor(() => {
+      expect(screen.getByTestId('geoagent-status').textContent).toBe('Ready');
+    });
+    expect(document.activeElement).toBe(prompt);
+    cleanup();
+  });
+
   it('shows the press-Enter note while the key is being typed', () => {
     const { map, cleanup } = createMockMap();
     render(<GeoAgentPanel map={map} collapsed={false} />);

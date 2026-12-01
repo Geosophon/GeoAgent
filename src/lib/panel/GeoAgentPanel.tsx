@@ -316,6 +316,24 @@ export function GeoAgentPanel({
     planHadActiveRef.current = planHasActive;
   }, [planHasActive]);
 
+  // 一轮对话结束（busy -> idle）时把焦点还给 prompt，用户无需再用鼠标点选；
+  // 用户正在其它输入字段里编辑时不抢焦点。
+  const wasBusyRef = useRef(false);
+  useEffect(() => {
+    if (wasBusyRef.current && !busy && configured) {
+      const active = document.activeElement;
+      const editingOtherField =
+        !!active &&
+        active !== document.body &&
+        active !== promptRef.current &&
+        /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+      if (!editingOtherField) {
+        promptRef.current?.focus({ preventScroll: true });
+      }
+    }
+    wasBusyRef.current = busy;
+  }, [busy, configured]);
+
   /** 提交提示词：空文本或 agent 忙碌时忽略；发出后清空输入框。 */
   const submitPrompt = (): void => {
     const text = prompt.trim();
@@ -758,7 +776,8 @@ export function GeoAgentPanel({
           data-testid="geoagent-prompt"
           className="mt-1 min-h-16"
           value={prompt}
-          disabled={busy || !configured}
+          // 运行期间输入框保持可用（Send 仍禁用），焦点不会因 disabled 丢失。
+          disabled={!configured}
           placeholder={
             configured
               ? core.translate('promptPlaceholder')
