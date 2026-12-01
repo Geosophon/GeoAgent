@@ -732,8 +732,8 @@ export function geojsonLayerDefs(
   return layerDefs;
 }
 
-/** 公交线路徽标的统一深蓝填充色（所有站点共用，不按类别区分色系）。 */
-export const TRANSIT_BADGE_COLOR = "#1c4f9c";
+/** 公交线路的统一红色：折线与所有站点徽标共用，不按类别区分色系。 */
+export const TRANSIT_BADGE_COLOR = "#ff0000";
 
 /**
  * 公交路线专用图层定义：单条折线 + "圆点 + 圈码"站点徽标，共三层。

@@ -254,7 +254,7 @@ describe('transitRouteLayerDefs', () => {
     expect(circle.id).toBe('bus-route-station-circle');
     expect(circle.paint).toEqual({
       'circle-radius': 6.5,
-      'circle-color': '#1c4f9c',
+      'circle-color': '#ff0000',
       'circle-stroke-color': '#ffffff',
       'circle-stroke-width': 1.5,
     });
