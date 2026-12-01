@@ -59,6 +59,11 @@ export interface RouteStep {
   distanceM?: number;
   /** 分段耗时（秒）。 */
   durationSec?: number;
+  /**
+   * 驾车专用：该转向动作发生的坐标（[lon, lat]，取分段坐标串首点），
+   * 供地图渲染转向节点/出入口标注。
+   */
+  point?: [number, number];
 }
 
 /** 路径规划的整体结果（含可直接渲染的 GeoJSON）。 */
@@ -192,8 +197,12 @@ export function parseDriveRouteXml(xml: string): DriveRouteParsed {
     throw new Error('Tianditu drive service returned invalid XML.');
   }
   const pick = (tag: string): string => doc.getElementsByTagName(tag)[0]?.textContent?.trim() ?? '';
-  const distanceM = Number(pick('distance')) || 0;
-  const durationSec = Number(pick('duration')) || 0;
+  // distance/duration 标签在分段节点里也会出现，首个往往是小分段值；
+  // 总里程/总时长取全部同名标签的最大值才可靠。
+  const maxOf = (tag: string): number =>
+    Math.max(0, ...Array.from(doc.getElementsByTagName(tag)).map((n) => Number(n.textContent) || 0));
+  const distanceM = maxOf('distance') || Number(pick('distance')) || 0;
+  const durationSec = maxOf('duration') || Number(pick('duration')) || 0;
   const routeCoords = parseLatLonStrip(pick('routelatlon'));
   const steps: RouteStep[] = [];
   // 分段在 <simple> 下逐个 <item>：strguide 引导 + streetDistance + streetLatLon。
@@ -202,9 +211,12 @@ export function parseDriveRouteXml(xml: string): DriveRouteParsed {
     const distance = Number(item.getElementsByTagName('streetDistance')[0]?.textContent ?? '0');
     const strip = item.getElementsByTagName('streetLatLon')[0]?.textContent?.trim() ?? '';
     if (!text && !strip) continue;
+    // 分段坐标串首点即转向动作发生的位置，用作地图上的转向节点标注。
+    const point = strip ? parseLatLonStrip(strip)[0] : undefined;
     steps.push({
       text: text || '继续行驶',
       ...(Number.isFinite(distance) && distance > 0 ? { distanceM: distance } : {}),
+      ...(point ? { point } : {}),
     });
   }
   return { distanceM, durationSec, routeCoords, steps };
@@ -310,6 +322,38 @@ export function parseTransitResponse(data: unknown): TransitLineParsed[] {
   return lines;
 }
 
+/** 道路出入口/匝道类引导的关键词：命中的转向点优先保留标注。 */
+const TURN_KEYWORDS = /(出口|入口|驶入|驶离|匝道|立交|高速|进入|右转|左转)/;
+
+/** 两坐标间的近似距离（米，等距圆柱近似，规划展示够用）。 */
+function approxDistanceM(a: [number, number], b: [number, number]): number {
+  const dLat = (b[1] - a[1]) * 111_320;
+  const dLon = (b[0] - a[0]) * 111_320 * Math.cos((((a[1] + b[1]) / 2) * Math.PI) / 180);
+  return Math.sqrt(dLat * dLat + dLon * dLon);
+}
+
+/**
+ * 稀疏化转向节点标注：出入口/匝道类必保留，其余按最小间距稀释，
+ * 总量不超过 maxCount —— 避免长路线标注过密糊成一片。
+ */
+function thinTurnPoints(
+  points: Array<{ text: string; point: [number, number] }>,
+  minDistanceM = 300,
+  maxCount = 30,
+): Array<{ text: string; point: [number, number] }> {
+  // 单遍按行驶顺序处理：出入口/匝道类必保留；其余点只有距上一个保留点
+  // 足够远才保留（maxCount 只做总量上限），避免近距离转向点糊成一片。
+  const kept: Array<{ text: string; point: [number, number] }> = [];
+  for (const p of points) {
+    if (kept.length >= maxCount) break;
+    const last = kept[kept.length - 1];
+    const isPriority = TURN_KEYWORDS.test(p.text);
+    const far = !last || approxDistanceM(last.point, p.point) >= minDistanceM;
+    if (isPriority || far) kept.push(p);
+  }
+  return kept;
+}
+
 /** 由起终点与分段坐标构建可渲染的 GeoJSON（主线 + 起终点/换乘站 点位）。 */
 export function buildRouteGeoJson(input: {
   mode: 'drive' | 'transit';
@@ -317,6 +361,8 @@ export function buildRouteGeoJson(input: {
   destination: RoutePoint;
   segments: Array<{ coords: [number, number][]; text?: string; lineName?: string }>;
   routeCoords?: [number, number][];
+  /** 驾车转向节点（出入口/匝道优先、已稀释），渲染为途经标注点。 */
+  turnPoints?: Array<{ text: string; point: [number, number] }>;
 }): GeoJSON.FeatureCollection {
   const features: GeoJSON.Feature[] = [];
   // 主线：drive 用整线 routelatlon；transit 逐段 LineString（便于分段着色）。
@@ -338,6 +384,29 @@ export function buildRouteGeoJson(input: {
           ...(segment.lineName ? { lineName: segment.lineName } : {}),
         },
         geometry: { type: 'LineString', coordinates: segment.coords },
+      });
+    });
+  }
+  // 驾车转向节点/出入口标注：帮助用户看清路线走向与关键动作。
+  const turnPoints = input.turnPoints?.length
+    ? thinTurnPoints(input.turnPoints)
+    : [];
+  if (turnPoints.length) {
+    const stops: Array<[number, number]> = [
+      [input.origin.lon, input.origin.lat],
+      [input.destination.lon, input.destination.lat],
+    ];
+    turnPoints.forEach((turn, i) => {
+      // 与起终点完全重合的转向点不重复标注。
+      if (stops.some(([lon, lat]) => lon === turn.point[0] && lat === turn.point[1])) return;
+      features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'turn',
+          order: i + 1,
+          guide: turn.text.slice(0, 120),
+        },
+        geometry: { type: 'Point', coordinates: turn.point },
       });
     });
   }
@@ -433,7 +502,17 @@ export function buildRoutePlanResult(
     distanceKm: metersToKm(parsed.distanceM),
     durationText: formatDuration(parsed.durationSec) || '未知',
     steps: parsed.steps,
-    geojson: buildRouteGeoJson({ mode, origin, destination, segments: parsed.segments, routeCoords: parsed.routeCoords }),
+    geojson: buildRouteGeoJson({
+      mode,
+      origin,
+      destination,
+      segments: parsed.segments,
+      routeCoords: parsed.routeCoords,
+      // 驾车转向节点原样传入；稀释在 buildRouteGeoJson 内统一处理。
+      turnPoints: parsed.steps.some((s) => s.point)
+        ? parsed.steps.flatMap((s) => (s.point ? [{ text: s.text, point: s.point }] : []))
+        : undefined,
+    }),
     ...(parsed.alternatives && parsed.alternatives.length ? { alternatives: parsed.alternatives } : {}),
   };
 }

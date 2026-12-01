@@ -61,6 +61,20 @@ describe('parseDriveRouteXml', () => {
     expect(parsed.steps[0].text).toBe('沿雄楚大道向东行驶');
     expect(parsed.steps[0].distanceM).toBe(800);
   });
+  it('takes the total distance/duration even when per-step tags appear first', () => {
+    const xml = [
+      '<response>',
+      '  <simple><item><strguide>起步</strguide><streetDistance>20</streetDistance><streetLatLon>114.30,30.50</streetLatLon><distance>20</distance><duration>10</duration></item></simple>',
+      '  <distance>12345</distance>',
+      '  <duration>1800</duration>',
+      '  <routelatlon>114.30,30.50;114.35,30.52</routelatlon>',
+      '</response>',
+    ].join('\n');
+    const parsed = parseDriveRouteXml(xml);
+    expect(parsed.distanceM).toBe(12345);
+    expect(parsed.durationSec).toBe(1800);
+  });
+
   it('throws on invalid XML', () => {
     expect(() => parseDriveRouteXml('<not-closed')).toThrow(/invalid XML/);
   });
@@ -153,6 +167,31 @@ describe('buildRouteGeoJson', () => {
     expect(kinds).toContain('route');
     expect(kinds).toContain('stop');
     expect(fc.features).toHaveLength(3);
+  });
+
+  it('adds thinned turn markers prioritizing entrances/exits', () => {
+    const mk = (lon: number, text: string) => ({ text, point: [lon, 30.5] as [number, number] });
+    const fc = buildRouteGeoJson({
+      mode: 'drive',
+      origin: ORIGIN,
+      destination: DEST,
+      segments: [],
+      routeCoords: [[114.3, 30.5], [114.35, 30.52]],
+      turnPoints: [
+        mk(114.30, '起点出发'), // 与起点重合 → 去除
+        mk(114.31, '驶入三环线匝道'), // 关键词 → 必保留
+        mk(114.3101, '继续直行'), // 距上一点 <300m → 稀释掉
+        mk(114.33, '从珞喻东路出口驶离'), // 关键词 → 必保留
+      ],
+    });
+    const turns = fc.features.filter(
+      (f) => f.properties && (f.properties as Record<string, unknown>)['kind'] === 'turn',
+    );
+    expect(turns).toHaveLength(2);
+    const guides = turns.map((f) => (f.properties as Record<string, unknown>)['guide']);
+    expect(guides).toContain('驶入三环线匝道');
+    expect(guides).toContain('从珞喻东路出口驶离');
+    expect(guides).not.toContain('起点出发');
   });
 
   it('builds per-segment lines and transfer points for transit', () => {
