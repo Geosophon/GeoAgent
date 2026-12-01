@@ -88,6 +88,8 @@ export class GeoAgentControl implements IControl {
   // 自定义建议下拉所用的已加载模型名列表。刻意不用原生 <datalist>：在 Chrome
   // 中点击模型字段弹出长列表的原生 datalist 弹层会让渲染进程卡死。
   private modelOptions: string[] = [];
+  private modelsRequest: AbortController | null = null;
+  private modelsConfigVersion = -1;
   // 当前高亮建议的下标（-1 = 无），以及下拉里当前渲染的值（过滤后的子集）。
   private activeSuggestion = -1;
   private renderedSuggestions: string[] = [];
@@ -177,6 +179,9 @@ export class GeoAgentControl implements IControl {
 
   /** IControl 生命周期：解绑全部监听器、销毁核心并移除 DOM。 */
   onRemove(): void {
+    this.modelsRequest?.abort();
+    this.modelsRequest = null;
+    this.modelsConfigVersion = -1;
     if (this.resizeHandler) {
       window.removeEventListener('resize', this.resizeHandler);
       this.resizeHandler = null;
@@ -314,6 +319,11 @@ export class GeoAgentControl implements IControl {
       this.refocusPrompt();
     });
     this.core.on('statechange', () => {
+      const version = this.core.getModelsConfigVersion();
+      if (version !== this.modelsConfigVersion) {
+        this.modelsConfigVersion = version;
+        this.resetModelOptions();
+      }
       this.syncUiFromState();
       this.updateControls();
     });
@@ -1042,6 +1052,8 @@ export class GeoAgentControl implements IControl {
 
   /** 清空本地模型建议列表并收起下拉。 */
   private resetModelOptions(): void {
+    this.modelsRequest?.abort();
+    this.modelsRequest = null;
     this.populateModelOptions([]);
   }
 
@@ -1050,15 +1062,22 @@ export class GeoAgentControl implements IControl {
    * 不因端点不支持 /models 而打断输入体验。
    */
   private refreshRemoteModels(): void {
-    void this.core
-      .fetchAvailableModels()
+    this.modelsRequest?.abort();
+    const controller = new AbortController();
+    this.modelsRequest = controller;
+    const version = this.core.getModelsConfigVersion();
+    this.modelsConfigVersion = version;
+    void this.core.fetchAvailableModels(controller.signal)
       .then((models) => {
-        if (models.length > 0) {
-          this.populateModelOptions(models);
-        }
+        if (this.modelsRequest !== controller || controller.signal.aborted ||
+            !this.ui || this.core.getModelsConfigVersion() !== version) return;
+        this.populateModelOptions(models);
       })
       .catch(() => {
-        // 保持现有建议列表不变。
+        // Failure or cancellation must not overwrite a newer request's list.
+      })
+      .finally(() => {
+        if (this.modelsRequest === controller) this.modelsRequest = null;
       });
   }
 
