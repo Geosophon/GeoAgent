@@ -80,6 +80,28 @@ describe('fallback injection', () => {
     expect(assistant['reasoning_content']).toBe('先搜索再标注');
   });
 
+  it('still back-fills the last assistant message when earlier ones matched by signature', () => {
+    clearDeepSeekReasoningCacheForTest();
+    const { rememberReasoning, injectReasoningIntoBody } = __testables;
+    // 第一轮的 tool_calls 已按签名缓存；第二轮（add_marker）的签名未命中。
+    const first = { id: 'c1', type: 'function', function: { name: 'search_place', arguments: '{"q":"武汉工程大学"}' } };
+      rememberReasoning(__testables.assistantSignature({ tool_calls: [first] }), '第一轮思考');
+    const body = {
+      messages: [
+        { role: 'user', content: '定位' },
+        { role: 'assistant', content: '', tool_calls: [first] },
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'add_marker', arguments: '{"lat":30.5,"lng":114.3}' } }] },
+        { role: 'tool', tool_call_id: 'c2', content: 'ok' },
+      ],
+    };
+    rememberReasoning('unmatched-signature', '第二轮思考');
+    const injected = injectReasoningIntoBody(structuredClone(body)) as typeof body;
+    const assistants = injected.messages.filter((m) => m.role === 'assistant') as Array<Record<string, unknown>>;
+    expect(assistants[0]['reasoning_content']).toBe('第一轮思考');
+    expect(assistants[1]['reasoning_content']).toBe('第二轮思考');
+  });
+
   it('exact signature match wins over fallback', () => {
     clearDeepSeekReasoningCacheForTest();
     const { rememberReasoning, injectReasoningIntoBody } = __testables;

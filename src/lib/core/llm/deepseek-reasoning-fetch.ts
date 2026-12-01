@@ -177,9 +177,12 @@ function feedSseEvent(acc: SseAccumulator, text: string): void {
   }
 }
 
-/** 流结束后导出签名结果；未收到 finish 时返回 null。 */
+/**
+ * 流结束后导出签名结果。流已读完即视为消息完整：有些响应最后一条
+ * chunk 不带 finish_reason，若因此丢弃缓存会漏回传。
+ */
 function settleSseAccumulator(acc: SseAccumulator): { reasoning: string; content: string; toolCalls: NormalizedToolCall[] } | null {
-  if (!acc.finished) return null;
+  if (!acc.reasoning && !acc.content && Object.keys(acc.toolCalls).length === 0) return null;
   const normalizedCalls = normalizeToolCalls(
     Object.values(acc.toolCalls).map((call) => ({
       id: call.id ?? '',
@@ -211,8 +214,8 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
       changed = true;
     }
   }
-  if (changed) return body;
-  // 兜底：找最后一条缺 reasoning_content 的 assistant 消息，注入最近一轮思考。
+  // 兜底：即使前面的消息按签名命中了，最后一条 assistant 仍可能漏掉
+  // （签名差异或流未正常收尾）——DeepSeek 要求的是它必须带 reasoning。
   if (!latestReasoning) return body;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
