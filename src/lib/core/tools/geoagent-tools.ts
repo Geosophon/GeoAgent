@@ -3210,7 +3210,8 @@ export abstract class GeoAgentTools {
     // marker 由引擎子类构造（createEngineMarker）：MapLibre/Mapbox 上是宿主
     // 引擎自己的 Marker 类 —— MapLibre 的 Marker 会读 `map._camera.transform`
     // 在 mapbox-gl 地图上抛错 —— Leaflet/OpenLayers 上则是 shim 的 marker 适配器。
-    const marker = this.createEngineMarker(stringArg(args, "color", "#3388ff"))
+    // 默认红色：定位/飞行到某地后落下的 marker 用红色凸显（与天地图路线主色一致）。
+    const marker = this.createEngineMarker(stringArg(args, "color", "#ff0000"))
       .setLngLat([numberArg(args, "lon"), numberArg(args, "lat")])
       .addTo(this.map);
     // 悬停标题：优先 tooltip，其次 popup 文本，最后退化为 marker 名。
