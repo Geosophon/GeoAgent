@@ -1535,6 +1535,8 @@ export abstract class GeoAgentTools {
     }
     return {
       mode,
+      // 提供方回显：让模型在回答里能说清这条路线来自天地图还是高德。
+      provider,
       distanceKm: result.distanceKm,
       duration: result.durationText,
       origin: result.origin.name ?? originText,
