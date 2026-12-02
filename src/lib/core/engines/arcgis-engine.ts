@@ -651,6 +651,13 @@ interface MarkerWrapper {
   popupElement: HTMLElement | null;
   /** createMarker 时由返回的 self.remove 回填：destroy 时据此摘除 marker。 */
   remove?: () => void;
+  /**
+   * SceneView 开启地形高程时采样到的地面高程（米）。带地形投影 marker
+   * 屏幕位置时作为 z 值使用，避免点悬空在海平面上。null = 尚未采样。
+   */
+  elevation?: number | null;
+  /** 已发起过高程采样（同一锚点只采一次），防止重复请求。 */
+  elevationRequested?: boolean;
 }
 
 /**
@@ -985,14 +992,17 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * "墨卡托线性插值"（pre-frame 的 MapView、mock、或 auto-cast 普通点对象
    * 被拒绝时）。回退路径不补偿视图旋转（与其他 shim 的限制一致）。
    */
-  projectPoint(lat: number, lng: number): { x: number; y: number } {
+  projectPoint(lat: number, lng: number, elevation?: number | null): { x: number; y: number } {
     if (typeof this.view.toScreen === "function") {
       try {
         // 以 auto-cast 普通对象传入 WGS84 点，让 SDK 计算精确屏幕位置。
+        // SceneView + 地形高程下，无 z 的点按绝对高程 0（海平面）投影，
+        // marker 会悬空；采样到地面高程时带 z 投影，点贴地。
         const screen = this.view.toScreen({
           type: "point",
           longitude: lng,
           latitude: lat,
+          ...(Number.isFinite(elevation as number) ? { z: elevation } : {}),
           spatialReference: { wkid: 4326 },
         }) as { x?: unknown; y?: unknown } | null | undefined;
         const x = Number(screen?.x);
@@ -2091,6 +2101,8 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
         wrapper.lngLat = [lngLat[0], lngLat[1]];
         // 锚点变了，立即重投影。
         this.syncMarkers();
+        // SceneView + 地形高程下采样地面高程，让 marker 贴地而非悬空。
+        this.sampleMarkerElevation(wrapper);
         return self;
       },
       addTo: (_map: unknown): unknown => {
@@ -2176,6 +2188,98 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
   }
 
   /**
+   * SceneView 下采样 marker 锚点的地面高程，写回 wrapper.elevation 后重投影。
+   * 只在 scene 视图发起一次；MapView 是 2D 无地形概念，直接跳过。
+   * 采样失败静默：marker 退回海平面投影，与旧行为一致。
+   *
+   * 高程查询走 view.map.ground 里的 ElevationLayer：优先 queryElevation
+   * （4.18+，返回带 z 的几何），坐标系必须是 Web Mercator（102100）——
+   * 直接传 4326 会报 spatial-reference-mismatch。坐标换算复用本模块的
+   * lonToMercatorX / latToMercatorY。
+   */
+  private sampleMarkerElevation(wrapper: MarkerWrapper): void {
+    if (wrapper.elevationRequested || !isArcGISSceneView(this.view)) {
+      return;
+    }
+    wrapper.elevationRequested = true;
+    try {
+      const viewLike = this.view as unknown as {
+        map?: { ground?: { layers?: { find?: (cb: (l: unknown) => boolean) => unknown[]; items?: unknown[] } } };
+      };
+      const layers = viewLike.map?.ground?.layers;
+      const items = typeof layers?.find === "function" ? layers.find((l: unknown) => typeof (l as { sampleElevation?: unknown }).sampleElevation === "function" || typeof (l as { queryElevation?: unknown }).queryElevation === "function") : layers?.items;
+      const candidates = Array.isArray(items) ? items : [];
+      const elevationLayer = candidates.find(
+        (l) =>
+          typeof (l as { queryElevation?: unknown }).queryElevation === "function" ||
+          typeof (l as { sampleElevation?: unknown }).sampleElevation === "function",
+      );
+      if (!elevationLayer || !wrapper.lngLat) {
+        return;
+      }
+      const mercX = lonToMercatorX(wrapper.lngLat[0]);
+      const mercY = latToMercatorY(wrapper.lngLat[1]);
+      const mercatorPoint = {
+        type: "point",
+        x: mercX,
+        y: mercY,
+        spatialReference: { wkid: 102100 },
+      };
+      const layerApi = elevationLayer as {
+        queryElevation?: (p: unknown) => Promise<{ z?: unknown }>;
+        sampleElevation?: (p: unknown) => Promise<unknown>;
+      };
+      const readZ = (value: unknown): number | null => {
+        const z = Number(isRecord(value) ? value["z"] : value);
+        return Number.isFinite(z) ? z : null;
+      };
+      let sampled: Promise<number | null>;
+      if (typeof layerApi.queryElevation === "function") {
+        sampled = layerApi
+          .queryElevation(mercatorPoint)
+          .then((geometry) => readZ(geometry))
+          .catch(() => null);
+        // queryElevation 失败时回退 sampleElevation（WGS84 点）。
+        sampled = sampled.then((z) =>
+          z !== null
+            ? z
+            : typeof layerApi.sampleElevation === "function"
+              ? Promise.resolve(
+                  layerApi.sampleElevation({
+                    type: "point",
+                    longitude: wrapper.lngLat?.[0],
+                    latitude: wrapper.lngLat?.[1],
+                    spatialReference: { wkid: 4326 },
+                  }),
+                ).then((v) => (Number.isFinite(Number(v)) ? Number(v) : null)).catch(() => null)
+              : null,
+        );
+      } else if (typeof layerApi.sampleElevation === "function") {
+        sampled = layerApi
+          .sampleElevation({
+            type: "point",
+            longitude: wrapper.lngLat[0],
+            latitude: wrapper.lngLat[1],
+            spatialReference: { wkid: 4326 },
+          })
+          .then((v) => (Number.isFinite(Number(v)) ? Number(v) : null))
+          .catch(() => null);
+      } else {
+        return;
+      }
+      void sampled
+        .then((elevation) => {
+          if (elevation !== null) {
+            wrapper.elevation = elevation;
+            this.syncMarkers();
+          }
+        });
+    } catch {
+      // ground 结构不符合预期时静默跳过。
+    }
+  }
+
+  /**
    * 把每个 marker 重投影到当前屏幕位置（视图 zoom/extent/rotation/camera
    * 变化时由构造函数的 watch 触发）；已展示的 popup 跟随移动。
    */
@@ -2184,13 +2288,13 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
       // 无 marker 时跳过投影计算。
       return;
     }
-    const toPixel = this.screenProjector();
     for (const wrapper of this.markers) {
       if (!wrapper.lngLat) {
         // 尚未 setLngLat 的 marker 没有锚点可投影。
         continue;
       }
-      const px = toPixel(wrapper.lngLat);
+      // 带 z（地面高程）投影；z 缺省时与旧路径一致按海平面处理。
+      const px = this.projectPoint(wrapper.lngLat[1], wrapper.lngLat[0], wrapper.elevation);
       wrapper.element.style.left = `${px.x}px`;
       wrapper.element.style.top = `${px.y}px`;
       // 只跟随已挂载且定位过的 popup。
