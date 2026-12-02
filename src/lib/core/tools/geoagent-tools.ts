@@ -758,9 +758,34 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       type: "line",
       filter: ["==", ["get", "kind"], "route"],
       paint: {
-        "line-color": TRANSIT_LINE_COLOR,
-        "line-width": 3,
+        "line-color": "#ffffff",
+        "line-width": 7,
         "line-opacity": 0.9,
+      },
+    },
+    {
+      // 乘车段实线红（route-seg & segType!=walk）：公交/地铁行走段。
+      id: `${baseId}-line-ride`,
+      suffix: "-line-ride",
+      type: "line",
+      filter: ["all", ["==", ["get", "kind"], "route-seg"], ["!=", ["get", "segType"], "walk"]],
+      paint: {
+        "line-color": TRANSIT_LINE_COLOR,
+        "line-width": 3.5,
+        "line-opacity": 0.95,
+      },
+    },
+    {
+      // 步行段虚线灰蓝（route-seg & segType=walk）：接驳段一眼可辨。
+      id: `${baseId}-line-walk`,
+      suffix: "-line-walk",
+      type: "line",
+      filter: ["all", ["==", ["get", "kind"], "route-seg"], ["==", ["get", "segType"], "walk"]],
+      paint: {
+        "line-color": "#64748b",
+        "line-width": 3,
+        "line-opacity": 0.95,
+        "line-dasharray": [2, 2.5],
       },
     },
     {
@@ -769,10 +794,10 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       type: "circle",
       filter: ["==", ["get", "kind"], "station"],
       paint: {
-        "circle-radius": 3.25,
+        "circle-radius": 6,
         "circle-color": TRANSIT_BADGE_COLOR,
         "circle-stroke-color": "#ffffff",
-        "circle-stroke-width": 1.5,
+        "circle-stroke-width": 2,
       },
     },
     {
@@ -783,7 +808,7 @@ export function transitRouteLayerDefs(baseId: string): GeoJsonLayerDefinition[] 
       layout: {
         "symbol-placement": "point",
         "text-field": ["get", "seq"],
-        "text-size": 3.5,
+        "text-size": 9,
         "text-anchor": "center",
         "text-offset": [0, 0],
         "text-allow-overlap": true,
@@ -1470,7 +1495,7 @@ export abstract class GeoAgentTools {
         distanceM: best.distanceM,
         durationSec: best.durationSec,
         steps: best.segments.map((s) => ({ text: s.text, distanceM: s.distanceM, durationSec: s.durationSec })),
-        segments: best.segments.map((s) => ({ coords: s.coords, text: s.text })),
+        segments: best.segments.map((s) => ({ coords: s.coords, text: s.text, segType: s.type })),
         stations,
         alternatives: lines.slice(1, 4).map(
           (line, i) =>

@@ -247,28 +247,34 @@ describe('transitRouteLayerDefs', () => {
   const defs = transitRouteLayerDefs('bus-route');
 
   it('defines one line layer for the route and badge layers for stations', () => {
-    expect(defs.map((d) => d.type)).toEqual(['line', 'circle', 'symbol']);
-    const [line, circle, label] = defs;
+    // 白描边走向线 + 乘车段 + 步行段两条分段线 + 徽标圆点 + 圈码。
+    expect(defs.map((d) => d.type)).toEqual(['line', 'line', 'line', 'circle', 'symbol']);
+    const [line, ride, walk, circle, label] = defs;
     expect(line.id).toBe('bus-route-line');
     expect(line.filter).toEqual(['==', ['get', 'kind'], 'route']);
-    // 折线红色，徽标深蓝。
-    expect(line.paint['line-color']).toBe('#ff0000');
+    // 走向线为白色描边；乘车段红色，步行段灰蓝虚线。
+    expect(line.paint['line-color']).toBe('#ffffff');
+    expect(ride.id).toBe('bus-route-line-ride');
+    expect(ride.paint['line-color']).toBe('#ff0000');
+    expect(walk.id).toBe('bus-route-line-walk');
+    expect(walk.paint['line-color']).toBe('#64748b');
+    expect(walk.paint['line-dasharray']).toEqual([2, 2.5]);
     expect(circle.id).toBe('bus-route-station-circle');
     expect(circle.paint).toEqual({
-      'circle-radius': 3.25,
+      'circle-radius': 6,
       'circle-color': '#1c4f9c',
       'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 1.5,
+      'circle-stroke-width': 2,
     });
     expect(label.paint).toEqual({ 'text-color': '#ffffff' });
   });
 
   it('centers the enclosed-number label inside the badge', () => {
-    const label = defs[2];
+    const label = defs[4];
     expect(label.layout).toEqual({
       'symbol-placement': 'point',
       'text-field': ['get', 'seq'],
-      'text-size': 3.5,
+      'text-size': 9,
       'text-anchor': 'center',
       'text-offset': [0, 0],
       'text-allow-overlap': true,

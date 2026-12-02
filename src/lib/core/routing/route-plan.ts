@@ -382,7 +382,7 @@ export function buildRouteGeoJson(input: {
   mode: 'drive' | 'transit';
   origin: RoutePoint;
   destination: RoutePoint;
-  segments: Array<{ coords: [number, number][]; text?: string; lineName?: string }>;
+  segments: Array<{ coords: [number, number][]; text?: string; lineName?: string; segType?: 'walk' | 'bus' }>;
   routeCoords?: [number, number][];
   /** 驾车转向节点（出入口/匝道优先、已稀释），渲染为途经标注点。 */
   turnPoints?: Array<{ text: string; point: [number, number] }>;
@@ -414,6 +414,19 @@ export function buildRouteGeoJson(input: {
         geometry: { type: 'LineString', coordinates: merged },
       });
     }
+    // 分段特征（步行/乘车）：渲染端按 segType 区分实线与虚线样式。
+    input.segments.forEach((segment, i) => {
+      if (segment.coords.length < 2) return;
+      features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'route-seg',
+          segType: segment.segType ?? 'bus',
+          segment: i + 1,
+        },
+        geometry: { type: 'LineString', coordinates: segment.coords },
+      });
+    });
   } else {
     input.segments.forEach((segment, i) => {
       if (segment.coords.length < 2) return;
@@ -533,7 +546,7 @@ export function buildRoutePlanResult(
     distanceM: number;
     durationSec: number;
     steps: RouteStep[];
-    segments: Array<{ coords: [number, number][]; text?: string; lineName?: string }>;
+    segments: Array<{ coords: [number, number][]; text?: string; lineName?: string; segType?: 'walk' | 'bus' }>;
     routeCoords?: [number, number][];
     /** 公交专用：按行车顺序的途经站点锚点。 */
     stations?: RouteStation[];
