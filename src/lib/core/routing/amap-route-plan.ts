@@ -118,15 +118,16 @@ function buildAmapUrl(
   params: Record<string, string>,
   options: RoutePlanOptions,
 ): string {
-  const url = new URL(endpoint);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  if (options.amapKey) url.searchParams.set('key', options.amapKey);
+  // 同源代理端点常是相对路径（如 '/api/amap/drive'），不能用 new URL() 构造，
+  // 直接字符串拼接 query；相对端点由浏览器按当前 origin 发起请求。
+  const query = new URLSearchParams(params);
+  if (options.amapKey) query.set('key', options.amapKey);
   else if (/^https:\/\/restapi\.amap\.com/.test(endpoint)) {
     throw new Error(
       'AMap route planning needs a key: set routePlan.amapKey, or point amapDriveUrl/amapTransitUrl at a same-origin proxy that supplies the server key.',
     );
   }
-  return url.toString();
+  return endpoint + (endpoint.includes('?') ? '&' : '?') + query.toString();
 }
 
 /** 高德响应的 status/infocode0 校验：非成功状态抛出可读错误。 */
