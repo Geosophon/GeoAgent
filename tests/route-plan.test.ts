@@ -7,8 +7,10 @@ import {
   parseTransitResponse,
   planDriveRoute,
   planTransitRoutes,
+  stationBadgeChar,
   type RoutePoint,
 } from '../src/lib/core/routing/route-plan';
+import { transitRouteLayerDefs } from '../src/lib/core/tools/geoagent-tools';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -194,18 +196,83 @@ describe('buildRouteGeoJson', () => {
     expect(guides).not.toContain('起点出发');
   });
 
-  it('builds per-segment lines and transfer points for transit', () => {
+  it('builds a single merged line and ordered station badges for transit', () => {
     const fc = buildRouteGeoJson({
       mode: 'transit',
       origin: ORIGIN,
       destination: DEST,
       segments: [
         { coords: [[114.3, 30.5], [114.31, 30.51]], lineName: '步行' },
-        { coords: [[114.32, 30.52], [114.35, 30.52]], lineName: '地铁2号线' },
+        // 与上一段共享端点：合并后不得出现重复坐标。
+        { coords: [[114.31, 30.51], [114.32, 30.52], [114.35, 30.52]], lineName: '地铁2号线' },
+      ],
+      stations: [
+        { coord: [114.3, 30.5], name: '起点' },
+        { coord: [114.31, 30.51], name: '换乘站' },
+        { coord: [114.35, 30.52], name: '终点' },
       ],
     });
     const kinds = fc.features.map((f) => f.properties && (f.properties as Record<string, unknown>)['kind']);
-    expect(kinds.filter((k) => k === 'route-segment')).toHaveLength(2);
-    expect(kinds).toContain('transfer');
+    // 一条折线表达线路走向；不再输出逐段线/换乘点/起终点 stop。
+    expect(kinds.filter((k) => k === 'route')).toHaveLength(1);
+    expect(kinds).not.toContain('route-segment');
+    expect(kinds).not.toContain('transfer');
+    expect(kinds).not.toContain('stop');
+    // 合并折线去掉共享端点：4 个唯一坐标。
+    const line = fc.features.find(
+      (f) => f.properties && (f.properties as Record<string, unknown>)['kind'] === 'route',
+    );
+    expect((line?.geometry as GeoJSON.LineString).coordinates).toHaveLength(4);
+    // 站点锚点按行车顺序编号，seq 用圈码字符。
+    const stations = fc.features.filter(
+      (f) => f.properties && (f.properties as Record<string, unknown>)['kind'] === 'station',
+    );
+    expect(stations).toHaveLength(3);
+    const seqs = stations.map((f) => (f.properties as Record<string, unknown>)['seq']);
+    expect(seqs).toEqual(['①', '②', '③']);
+    const coords = stations.map((f) => (f.geometry as GeoJSON.Point).coordinates);
+    expect(coords).toEqual([[114.3, 30.5], [114.31, 30.51], [114.35, 30.52]]);
+  });
+
+  it('formats station badge chars with enclosed numbers, falling back past ⑳', () => {
+    expect(stationBadgeChar(1)).toBe('①');
+    expect(stationBadgeChar(4)).toBe('④');
+    expect(stationBadgeChar(20)).toBe('⑳');
+    expect(stationBadgeChar(21)).toBe('(21)');
+    expect(stationBadgeChar(0)).toBe('(0)');
+  });
+});
+
+describe('transitRouteLayerDefs', () => {
+  const defs = transitRouteLayerDefs('bus-route');
+
+  it('defines one line layer for the route and badge layers for stations', () => {
+    expect(defs.map((d) => d.type)).toEqual(['line', 'circle', 'symbol']);
+    const [line, circle, label] = defs;
+    expect(line.id).toBe('bus-route-line');
+    expect(line.filter).toEqual(['==', ['get', 'kind'], 'route']);
+    // 折线红色，徽标深蓝。
+    expect(line.paint['line-color']).toBe('#ff0000');
+    expect(circle.id).toBe('bus-route-station-circle');
+    expect(circle.paint).toEqual({
+      'circle-radius': 3.25,
+      'circle-color': '#1c4f9c',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1.5,
+    });
+    expect(label.paint).toEqual({ 'text-color': '#ffffff' });
+  });
+
+  it('centers the enclosed-number label inside the badge', () => {
+    const label = defs[2];
+    expect(label.layout).toEqual({
+      'symbol-placement': 'point',
+      'text-field': ['get', 'seq'],
+      'text-size': 3.5,
+      'text-anchor': 'center',
+      'text-offset': [0, 0],
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    });
   });
 });

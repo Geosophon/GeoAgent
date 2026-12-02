@@ -529,6 +529,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
 
   /** 取消旧运行并解除地图绑定；保留会话与订阅，允许重新 attach。 */
   detach(): void {
+    this.invalidateModelRequests();
     const hadBinding = !!this.tools || !!this.activeAbortController;
     this.activeAbortController?.abort();
     this.agent?.cancel();
@@ -643,6 +644,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
 
   /** 向对应事件的全部订阅者派发（附最新状态快照）。 */
   private emit(event: GeoAgentControlEvent): void {
+    if (event === 'statechange') this.getModelsConfigVersion();
     const handlers = this.eventHandlers.get(event);
     if (!handlers) {
       return;
@@ -881,6 +883,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       storageGet(this.modelStorageKey(provider.id)) || provider.defaultModel;
     this.committedApiKey = storageGet(provider.storageKey) || initialApiKey;
     this.state.baseUrl = this.initialBaseUrl(provider.id);
+    this.getModelsConfigVersion();
   }
 
   /** 切换 provider：持久化选择并重新加载该 provider 的存储设置。 */
@@ -993,6 +996,28 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     return true;
   }
 
+  private modelsConfigSignature = '';
+  private modelsConfigVersion = 0;
+  private modelRequests = new Set<AbortController>();
+
+  /** Opaque configuration generation; credentials are never exposed in the token. */
+  getModelsConfigVersion(): number {
+    const signature = JSON.stringify([
+      this.state.providerId, this.normalizeBaseUrl(this.state.baseUrl), this.committedApiKey.trim(),
+    ]);
+    if (signature !== this.modelsConfigSignature) {
+      this.modelsConfigSignature = signature;
+      this.invalidateModelRequests();
+    }
+    return this.modelsConfigVersion;
+  }
+
+  private invalidateModelRequests(): void {
+    this.modelsConfigVersion++;
+    for (const controller of this.modelRequests) controller.abort();
+    this.modelRequests.clear();
+  }
+
   /**
    * 从当前 provider 的兼容端点拉取可用模型 ID 列表。
    * OpenAI 兼容端点走 `GET {base}/models`（Bearer 鉴权）；
@@ -1000,46 +1025,62 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
    * 请求带 15 秒超时与 2 MiB 响应上限；缺少 key 或 base URL、请求失败或
    * 响应不符合约定结构时，抛出本地化错误信息供面板直接展示。
    */
-  async fetchAvailableModels(): Promise<string[]> {
-    const providerId = this.state.providerId;
-    const apiKey = this.committedApiKey.trim();
-    const baseUrl = this.normalizeBaseUrl(this.state.baseUrl);
-    if (!apiKey || !baseUrl) {
-      throw new Error(this.translate('noteModelsNeedConfig'));
-    }
-    const url =
-      providerId === 'anthropic-compatible'
-        ? `${baseUrl}/v1/models`
-        : `${baseUrl}/models`;
-    const headers: Record<string, string> =
-      providerId === 'anthropic-compatible'
-        ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-        : { Authorization: `Bearer ${apiKey}` };
-    let parsed: unknown;
+  async fetchAvailableModels(signal?: AbortSignal): Promise<string[]> {
+    const version = this.getModelsConfigVersion();
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    this.modelRequests.add(controller);
     try {
-      const text = await fetchBoundedText(url, {
-        headers,
-        timeoutMs: 15_000,
-        maxBytes: 2 * 1024 * 1024,
-        label: 'model list',
-      });
-      parsed = JSON.parse(text);
-    } catch (error) {
-      throw new Error(
-        this.translate('noteModelsLoadFailed', {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
+      controller.signal.throwIfAborted();
+      const providerId = this.state.providerId;
+      const apiKey = this.committedApiKey.trim();
+      const baseUrl = this.normalizeBaseUrl(this.state.baseUrl);
+      if (!apiKey || !baseUrl) {
+        throw new Error(this.translate('noteModelsNeedConfig'));
+      }
+      const url =
+        providerId === 'anthropic-compatible'
+          ? `${baseUrl}/v1/models`
+          : `${baseUrl}/models`;
+      const headers: Record<string, string> =
+        providerId === 'anthropic-compatible'
+          ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+          : { Authorization: `Bearer ${apiKey}` };
+      let parsed: unknown;
+      try {
+        const text = await fetchBoundedText(url, {
+          headers,
+          signal: controller.signal,
+          timeoutMs: 15_000,
+          maxBytes: 2 * 1024 * 1024,
+          label: 'model list',
+        });
+        parsed = JSON.parse(text);
+      } catch (error) {
+        controller.signal.throwIfAborted();
+        throw new Error(
+          this.translate('noteModelsLoadFailed', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+      if (version !== this.getModelsConfigVersion()) controller.abort();
+      controller.signal.throwIfAborted();
+      const rows = (parsed as { data?: unknown })?.data;
+      if (!Array.isArray(rows)) {
+        throw new Error(this.translate('noteModelsEmpty'));
+      }
+      const ids = rows
+        .map((row) => (row && typeof row === 'object' ? (row as { id?: unknown }).id : undefined))
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim());
+      return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      this.modelRequests.delete(controller);
     }
-    const rows = (parsed as { data?: unknown })?.data;
-    if (!Array.isArray(rows)) {
-      throw new Error(this.translate('noteModelsEmpty'));
-    }
-    const ids = rows
-      .map((row) => (row && typeof row === 'object' ? (row as { id?: unknown }).id : undefined))
-      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
-      .map((id) => id.trim());
-    return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
   }
 
   // ------------------------------------------------------------ Earth Engine

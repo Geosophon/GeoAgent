@@ -230,8 +230,12 @@ export interface TransitSegmentParsed {
   text: string;
   /** 上车站点名。 */
   stationStart?: string;
+  /** 上车站坐标（[lon, lat]），供地图渲染站点锚点。 */
+  stationStartCoord?: [number, number];
   /** 下车站点名。 */
   stationEnd?: string;
+  /** 下车站坐标（[lon, lat]），供地图渲染站点锚点。 */
+  stationEndCoord?: [number, number];
   distanceM?: number;
   durationSec?: number;
   /** 该段线路坐标 [lon, lat][]。 */
@@ -304,7 +308,9 @@ export function parseTransitResponse(data: unknown): TransitLineParsed[] {
         type: isWalk ? 'walk' : 'bus',
         text,
         ...(start.name ? { stationStart: start.name } : {}),
+        ...(start.coord ? { stationStartCoord: start.coord } : {}),
         ...(end.name ? { stationEnd: end.name } : {}),
+        ...(end.coord ? { stationEndCoord: end.coord } : {}),
         ...(Number.isFinite(segDistance) && segDistance > 0 ? { distanceM: segDistance } : {}),
         ...(Number.isFinite(segDuration) && segDuration > 0 ? { durationSec: segDuration } : {}),
         coords,
@@ -354,7 +360,24 @@ function thinTurnPoints(
   return kept;
 }
 
-/** 由起终点与分段坐标构建可渲染的 GeoJSON（主线 + 起终点/换乘站 点位）。 */
+/** 站点锚点：坐标 + 可选站名，按行车顺序排列。 */
+export interface RouteStation {
+  coord: [number, number];
+  name?: string;
+}
+
+/**
+ * 站序编号 → 圈码字符：1→① … 20→⑳（U+2460–2473）；
+ * 超出 20 的序号回退为 "(n)" 文本。
+ */
+export function stationBadgeChar(order: number): string {
+  if (order >= 1 && order <= 20) {
+    return String.fromCharCode(0x2460 + order - 1);
+  }
+  return "(" + order + ")";
+}
+
+/** 由起终点与分段坐标构建可渲染的 GeoJSON。 */
 export function buildRouteGeoJson(input: {
   mode: 'drive' | 'transit';
   origin: RoutePoint;
@@ -363,15 +386,34 @@ export function buildRouteGeoJson(input: {
   routeCoords?: [number, number][];
   /** 驾车转向节点（出入口/匝道优先、已稀释），渲染为途经标注点。 */
   turnPoints?: Array<{ text: string; point: [number, number] }>;
+  /** 公交专用：按行车顺序的途经站点锚点，渲染为"圆点 + 圈码"徽标。 */
+  stations?: RouteStation[];
 }): GeoJSON.FeatureCollection {
   const features: GeoJSON.Feature[] = [];
-  // 主线：drive 用整线 routelatlon；transit 逐段 LineString（便于分段着色）。
+  // 主线：drive 用整线 routelatlon；transit 有站点锚点时把各段合并成一条
+  // 折线表示线路走向（置于底图之上），否则退回逐段 LineString。
   if (input.routeCoords && input.routeCoords.length >= 2) {
     features.push({
       type: 'Feature',
       properties: { kind: 'route', mode: input.mode },
       geometry: { type: 'LineString', coordinates: input.routeCoords },
     });
+  } else if (input.mode === 'transit' && input.stations?.length) {
+    const merged: [number, number][] = [];
+    for (const segment of input.segments) {
+      for (const coord of segment.coords) {
+        const last = merged[merged.length - 1];
+        // 相邻段共享端点：去重，保证整线是一条连续折线。
+        if (!last || last[0] !== coord[0] || last[1] !== coord[1]) merged.push(coord);
+      }
+    }
+    if (merged.length >= 2) {
+      features.push({
+        type: 'Feature',
+        properties: { kind: 'route', mode: input.mode },
+        geometry: { type: 'LineString', coordinates: merged },
+      });
+    }
   } else {
     input.segments.forEach((segment, i) => {
       if (segment.coords.length < 2) return;
@@ -410,32 +452,33 @@ export function buildRouteGeoJson(input: {
       });
     });
   }
-  // 起终点点位。
-  features.push({
-    type: 'Feature',
-    properties: { kind: 'stop', role: 'origin', name: input.origin.name ?? '起点' },
-    geometry: { type: 'Point', coordinates: [input.origin.lon, input.origin.lat] },
-  });
-  features.push({
-    type: 'Feature',
-    properties: { kind: 'stop', role: 'destination', name: input.destination.name ?? '终点' },
-    geometry: { type: 'Point', coordinates: [input.destination.lon, input.destination.lat] },
-  });
-  if (input.mode === 'transit') {
-    let lastCoord: [number, number] | null = null;
-    for (const segment of input.segments) {
-      const startCoord = segment.coords[0];
-      // 换乘站（上一段终点 != 下一段起点）补一个站点标注。
-      if (startCoord && lastCoord && (startCoord[0] !== lastCoord[0] || startCoord[1] !== lastCoord[1])) {
-        features.push({
-          type: 'Feature',
-          properties: { kind: 'transfer' },
-          geometry: { type: 'Point', coordinates: startCoord },
-        });
-      }
-      if (segment.coords.length > 0) lastCoord = segment.coords[segment.coords.length - 1];
-    }
+  // 起终点点位（公交模式由 station 徽标表达，不再单独输出 stop 点）。
+  if (input.mode !== 'transit') {
+    features.push({
+      type: 'Feature',
+      properties: { kind: 'stop', role: 'origin', name: input.origin.name ?? '起点' },
+      geometry: { type: 'Point', coordinates: [input.origin.lon, input.origin.lat] },
+    });
+    features.push({
+      type: 'Feature',
+      properties: { kind: 'stop', role: 'destination', name: input.destination.name ?? '终点' },
+      geometry: { type: 'Point', coordinates: [input.destination.lon, input.destination.lat] },
+    });
   }
+  // 公交站点锚点：按行车顺序编号，徽标内的圈码字符在此生成，渲染端只读。
+  const stations = input.mode === 'transit' ? input.stations ?? [] : [];
+  stations.forEach((station, i) => {
+    features.push({
+      type: 'Feature',
+      properties: {
+        kind: 'station',
+        order: i + 1,
+        seq: stationBadgeChar(i + 1),
+        ...(station.name ? { name: station.name } : {}),
+      },
+      geometry: { type: 'Point', coordinates: station.coord },
+    });
+  });
   return { type: 'FeatureCollection', features };
 }
 
@@ -492,6 +535,8 @@ export function buildRoutePlanResult(
     steps: RouteStep[];
     segments: Array<{ coords: [number, number][]; text?: string; lineName?: string }>;
     routeCoords?: [number, number][];
+    /** 公交专用：按行车顺序的途经站点锚点。 */
+    stations?: RouteStation[];
     alternatives?: string[];
   },
 ): RoutePlanResult {
@@ -508,6 +553,7 @@ export function buildRoutePlanResult(
       destination,
       segments: parsed.segments,
       routeCoords: parsed.routeCoords,
+      stations: parsed.stations,
       // 驾车转向节点原样传入；稀释在 buildRouteGeoJson 内统一处理。
       turnPoints: parsed.steps.some((s) => s.point)
         ? parsed.steps.flatMap((s) => (s.point ? [{ text: s.text, point: s.point }] : []))

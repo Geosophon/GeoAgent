@@ -212,11 +212,16 @@ class FakeView implements ArcGISViewLike {
   }
 }
 
-function tools(map: unknown, mapEngine?: GeoAgentMapEngine): ArcGISTools {
+function tools(
+  map: unknown,
+  mapEngine?: GeoAgentMapEngine,
+  extraOptions?: Record<string, unknown>,
+): ArcGISTools {
   return new ArcGISTools(map as never, {
     allowCodeExecution: () => true,
     allowDestructiveTools: () => true,
     mapEngine: mapEngine ?? arcgisEngine(),
+    ...extraOptions,
   });
 }
 
@@ -797,16 +802,23 @@ describe('arcgis SceneView support', () => {
     ).toBeNull();
   });
 
-  it('falls back to extent-linear projection when toScreen is absent', () => {
+  it('hides rather than using the 2D extent-linear fallback in a SceneView', () => {
+    // 倾斜 3D 视图下 extent 线性插值必然错位（marker 会"悬浮"），所以
+    // SceneView 没有 toScreen 时宁可隐藏 marker，绝不做二维回退。
     const bare = new FakeSceneView();
     (bare as unknown as { toScreen?: unknown }).toScreen = undefined;
     const shim = createArcGISMapShim(bare, arcgisNamespace);
     const pixel = shim.projectPoint(40, -95);
-    // Linear-in-Mercator fallback: x = 200, y follows the mercator ratio.
-    expect(pixel.x).toBeCloseTo(200, 5);
-    const expectedY =
-      ((mercY(50) - mercY(40)) / (mercY(50) - mercY(30))) * 400;
-    expect(pixel.y).toBeCloseTo(expectedY, 5);
+    expect(Number.isNaN(pixel.x)).toBe(true);
+    expect(Number.isNaN(pixel.y)).toBe(true);
+    // 二维回退仍然保留给 MapView：无 toScreen 的平面视图继续线性插值。
+    const flat = new FakeView();
+    (flat as unknown as { toScreen?: unknown }).toScreen = undefined;
+    const flatShim = createArcGISMapShim(flat, arcgisNamespace);
+    const flatPixel = flatShim.projectPoint(40, -95);
+    expect(flatPixel.x).toBeCloseTo(200, 5);
+    flatShim.destroy();
+    flat.cleanup?.();
   });
 
   it('wording of the terrain error adapts to scenes', async () => {
@@ -940,5 +952,126 @@ describe('arcgis shadow DOM style injection', () => {
     expect(
       document.querySelectorAll('style[data-geoagent-arcgis]'),
     ).toHaveLength(0);
+  });
+});
+
+describe('SceneView marker ground anchoring', () => {
+  it('projects an SDK-created point at sampled elevation and refreshes on terrain changes', () => {
+    const view = new FakeSceneView();
+    let changed: (() => void) | undefined;
+    let elevation = 1200;
+    const remove = vi.fn();
+    const sampler = {
+      noDataValue: -9999,
+      queryElevation: vi.fn((point: object) => ({ ...point, z: elevation })),
+      on: vi.fn((_event: string, callback: () => void) => { changed = callback; return { remove }; }),
+    };
+    Object.assign(view, { groundView: { elevationSampler: sampler } });
+    class PointGraphic extends FakeGraphic {
+      constructor(options: Record<string, unknown>) {
+        super(options);
+        this.geometry = { ...(options.geometry as object), sdkPoint: true };
+      }
+    }
+    view.toScreen.mockImplementation((point) => {
+      const p = point as typeof point & { x: number; y: number; z: number; sdkPoint: boolean };
+      if (!p.sdkPoint || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('SDK Point required');
+      return { x: 200, y: 300 - p.z / 10 };
+    });
+    const shim = createArcGISMapShim(view, { ...arcgisNamespace, Graphic: PointGraphic });
+    const marker = shim.createMarker().setLngLat([-95, 40]).addTo(view);
+    expect(sampler.queryElevation).toHaveBeenCalled();
+    expect(marker.getElement().style.top).toBe('180px');
+    elevation = 1500;
+    changed?.();
+    expect(marker.getElement().style.top).toBe('150px');
+    shim.destroy();
+    expect(remove).toHaveBeenCalledOnce();
+    view.cleanup();
+  });
+
+  it('hides an unprojectable SceneView marker instead of using a 2D fallback', () => {
+    const view = new FakeSceneView();
+    view.toScreen.mockImplementation(() => { throw new Error('not ready'); });
+    const shim = createArcGISMapShim(view, arcgisNamespace);
+    const marker = shim.createMarker().setLngLat([-95, 40]).addTo(view);
+    expect(marker.getElement().style.visibility).toBe('hidden');
+    view.toScreen.mockReturnValue({ x: 100, y: 200 });
+    view.emitWatch('camera');
+    expect(marker.getElement().style.visibility).toBe('');
+    expect(marker.getElement().style.top).toBe('200px');
+    shim.destroy();
+    view.cleanup();
+  });
+});
+
+describe('plan_transit badge rendering on ArcGIS', () => {
+  const TRANSIT_RESPONSE = {
+    results: [{
+      lines: [{
+        segments: [
+          {
+            segmentType: 1,
+            stationStart: { name: '起点站', lonlat: '114.30,30.50' },
+            stationEnd: { name: '换乘站', lonlat: '114.32,30.52' },
+            segmentLine: [{ linePoint: '114.30,30.50;114.31,30.51;114.32,30.52', segmentDistance: 2000, segmentTime: 600 }],
+          },
+          {
+            segmentType: 2,
+            stationStart: { name: '换乘站', lonlat: '114.32,30.52' },
+            stationEnd: { name: '终点站', lonlat: '114.34,30.54' },
+            segmentLine: [{ lineName: '地铁2号线', linePoint: '114.32,30.52;114.33,30.53;114.34,30.54', segmentDistance: 3000, segmentTime: 900 }],
+          },
+        ],
+      }],
+    }],
+  };
+
+  it('materializes line, station-circle, and station-label layers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify(TRANSIT_RESPONSE),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    const view = new FakeView();
+    try {
+      const agent = tools(view, arcgisEngine(), { routePlan: { tiandituKey: 'tk-test' } });
+      const result = await agent.runCommand('plan_transit', {
+        origin: '30.50,114.30',
+        destination: '30.54,114.34',
+      });
+      expect(result).toBeTruthy();
+      const layers = view.map.layers.items as FakeFeatureLayer[];
+      const bySuffix = (suffix: string) => layers.find((l) => l.title.endsWith(suffix));
+      const line = bySuffix('-line');
+      const circle = bySuffix('-station-circle');
+      const label = bySuffix('-station-label');
+      expect(line).toBeTruthy();
+      expect(circle).toBeTruthy();
+      expect(label).toBeTruthy();
+      // 一条折线表达线路走向：两段坐标合并、共享端点去重 → 5 个唯一坐标。
+      expect(line!.geometryType).toBe('polyline');
+      expect(line!.source).toHaveLength(1);
+      expect((line!.source[0].geometry as { paths: number[][] }).paths[0]).toHaveLength(5);
+      // 站点锚点：起点/换乘/终点，换乘站相邻去重 → 3 个徽标。
+      expect(circle!.geometryType).toBe('point');
+      expect(circle!.source).toHaveLength(3);
+      // 徽标 symbol：直径 6.5px（半径 3.25）、1.5px 白描边（fake symbol 存 .options）。
+      const badge = circle!.source[0].symbol as { options: { size: number; outline: { options: { width: number } } } };
+      expect(badge.options.size).toBe(6.5);
+      expect(badge.options.outline.options.width).toBe(1.5);
+      // 圈码编号：TextSymbol 文案 ①②③、白色、7px。
+      expect(label!.source).toHaveLength(3);
+      const texts = label!.source.map(
+        (g) => (g.symbol as { options: { text: string } }).options.text,
+      );
+      expect(texts).toEqual(['①', '②', '③']);
+      const textSymbol = label!.source[0].symbol as { options: { color: string; font: { size: number } } };
+      expect(textSymbol.options.color).toBe('#ffffff');
+      // esri TextSymbol 有字号下限 4：3.5px 请求被抬到 4，保证可读。
+      expect(textSymbol.options.font.size).toBe(4);
+    } finally {
+      vi.unstubAllGlobals();
+      view.cleanup();
+    }
   });
 });

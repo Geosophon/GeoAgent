@@ -148,6 +148,7 @@ export function GeoAgentPanel({
   // 模型列表：点击「加载模型」后从兼容端点拉取，成功后展示下拉选择。
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const modelsRequestRef = useRef<AbortController | null>(null);
   // 任务计划区块展开状态：默认收起；有步骤进行中时自动展开一次，
   // 之后尊重用户手动收起（绝不自动收起）。
   const [planOpen, setPlanOpen] = useState(false);
@@ -220,12 +221,25 @@ export function GeoAgentPanel({
 
   // 订阅 core 的各路事件流（对话、状态徽章、配置提示、整体状态）。
   useEffect(() => {
+    let modelsVersion = core.getModelsConfigVersion();
+    const resetModels = () => {
+      modelsRequestRef.current?.abort();
+      modelsRequestRef.current = null;
+      setModels([]);
+      setModelsLoading(false);
+    };
+    resetModels();
     const onConversation = (change: GeoAgentConversationChange, next: ReturnType<GeoAgentCore['getConversation']>) => {
       scheduleConversation(change, next);
     };
     const onStatus = (next: GeoAgentStatusState) => setStatus(next);
     const onNote = (next: GeoAgentNoteState) => setNote(next);
     const onStateChange = (event: { state: GeoAgentState }) => {
+      const version = core.getModelsConfigVersion();
+      if (version !== modelsVersion) {
+        modelsVersion = version;
+        resetModels();
+      }
       // 同步 core 状态到 React，同时透传给宿主的 onStateChange 回调。
       setState(event.state);
       onStateChangeRef.current?.(event.state);
@@ -251,6 +265,8 @@ export function GeoAgentPanel({
     return () => {
       pendingChangeRef.current = null;
       pendingSnapshotRef.current = [];
+      modelsRequestRef.current?.abort();
+      modelsRequestRef.current = null;
       core.offConversation(onConversation);
       core.offStatus(onStatus);
       core.offNote(onNote);
@@ -351,9 +367,16 @@ export function GeoAgentPanel({
    */
   const loadModels = async (): Promise<void> => {
     if (modelsLoading || busy) return;
+    modelsRequestRef.current?.abort();
+    const controller = new AbortController();
+    modelsRequestRef.current = controller;
+    const version = core.getModelsConfigVersion();
+    const isCurrent = () => modelsRequestRef.current === controller &&
+      !controller.signal.aborted && core.getModelsConfigVersion() === version;
     setModelsLoading(true);
     try {
-      const list = await core.fetchAvailableModels();
+      const list = await core.fetchAvailableModels(controller.signal);
+      if (!isCurrent()) return;
       setModels(list);
       setNote(
         list.length === 0
@@ -361,10 +384,14 @@ export function GeoAgentPanel({
           : { text: core.translate('noteModelsLoaded', { count: list.length }), kind: 'success' },
       );
     } catch (error) {
+      if (!isCurrent()) return;
       setModels([]);
       setNote({ text: error instanceof Error ? error.message : String(error), kind: 'error' });
     } finally {
-      setModelsLoading(false);
+      if (modelsRequestRef.current === controller) {
+        modelsRequestRef.current = null;
+        setModelsLoading(false);
+      }
     }
   };
 

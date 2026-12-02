@@ -145,6 +145,12 @@ export interface ArcGISScreenshotLike {
  * GeoAgent 工具把它当作 maplibregl.Map 的替身来驱动。MapView 与 SceneView
  * 的差异点（camera/scale/toScreen）均为可选成员，靠 isArcGISSceneView 区分。
  */
+interface ArcGISElevationSamplerLike {
+  noDataValue?: number | null;
+  queryElevation(point: unknown): (ArcGISPointLike & { z?: number }) | null | undefined;
+  on?(event: "changed", listener: () => void): ArcGISWatchHandle;
+}
+
 export interface ArcGISViewLike {
   container: HTMLElement;
   ready?: boolean;
@@ -172,6 +178,8 @@ export interface ArcGISViewLike {
   };
   /** 仅 SceneView 拥有：视图中心处的地图比例尺。 */
   scale?: number;
+  /** SceneView 当前显示地形的同步高程采样器；初始化期间可能为空。 */
+  groundView?: { elevationSampler?: ArcGISElevationSamplerLike | null };
   /** 同步屏幕投影（MapView 与 SceneView 都暴露该方法）。 */
   toScreen?(point: unknown, options?: unknown): { x: number; y: number };
 }
@@ -651,13 +659,6 @@ interface MarkerWrapper {
   popupElement: HTMLElement | null;
   /** createMarker 时由返回的 self.remove 回填：destroy 时据此摘除 marker。 */
   remove?: () => void;
-  /**
-   * SceneView 开启地形高程时采样到的地面高程（米）。带地形投影 marker
-   * 屏幕位置时作为 z 值使用，避免点悬空在海平面上。null = 尚未采样。
-   */
-  elevation?: number | null;
-  /** 已发起过高程采样（同一锚点只采一次），防止重复请求。 */
-  elevationRequested?: boolean;
 }
 
 /**
@@ -682,6 +683,7 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
   private agentBaseLayer: ArcGISLayerLike | null = null;
   // 存活的 marker 包装集合，视图变化时统一重投影。
   private readonly markers = new Set<MarkerWrapper>();
+  private groundSamplerHandle: ArcGISWatchHandle | null = null;
   // 构造时注册的 camera/zoom/extent/rotation watch 句柄，destroy 时注销。
   private readonly watchHandles: ArcGISWatchHandle[] = [];
   // 地图 click 监听句柄：点击视图即收起 marker popup。
@@ -701,6 +703,11 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     // web component 宿主下容器位于 shadow root，需要注入样式副本。
     this.injectShadowStyles();
     if (this.isScene) {
+      this.bindGroundSampler();
+      this.watchHandles.push(this.watchView("groundView.elevationSampler", () => {
+        this.bindGroundSampler();
+        this.syncMarkers();
+      }));
       // SceneView 通过 camera 导航；watch 一个 camera 就能在一个处理器里
       // 同时覆盖 zoom（scale）、heading、tilt 与平移。
       this.watchHandles.push(
@@ -740,14 +747,25 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * reactiveUtils.watch（4.32+ 推荐，view.watch 已弃用），否则回退到
    * 弃用的 view.watch 以兼容老版本宿主。
    */
+  /** 地形瓦片细化也会改变锚点高度，即使相机没有移动。 */
+  private bindGroundSampler(): void {
+    this.groundSamplerHandle?.remove();
+    this.groundSamplerHandle = this.view.groundView?.elevationSampler?.on?.(
+      "changed", () => this.syncMarkers(),
+    ) ?? null;
+  }
+
   private watchView(
-    property: "camera" | "zoom" | "extent" | "rotation",
+    property: "camera" | "zoom" | "extent" | "rotation" | "groundView.elevationSampler",
     listener: () => void,
   ): ArcGISWatchHandle {
     const reactiveUtils = this.ns.reactiveUtils;
     if (reactiveUtils) {
       const view = this.view as unknown as Record<string, unknown>;
-      return reactiveUtils.watch(() => view[property], listener);
+      return reactiveUtils.watch(
+        () => property === "groundView.elevationSampler" ? this.view.groundView?.elevationSampler : view[property],
+        listener,
+      );
     }
     return this.view.watch(property, listener);
   }
@@ -992,19 +1010,29 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * "墨卡托线性插值"（pre-frame 的 MapView、mock、或 auto-cast 普通点对象
    * 被拒绝时）。回退路径不补偿视图旋转（与其他 shim 的限制一致）。
    */
-  projectPoint(lat: number, lng: number, elevation?: number | null): { x: number; y: number } {
+  projectPoint(lat: number, lng: number): { x: number; y: number } {
     if (typeof this.view.toScreen === "function") {
       try {
-        // 以 auto-cast 普通对象传入 WGS84 点，让 SDK 计算精确屏幕位置。
-        // SceneView + 地形高程下，无 z 的点按绝对高程 0（海平面）投影，
-        // marker 会悬空；采样到地面高程时带 z 投影，点贴地。
-        const screen = this.view.toScreen({
-          type: "point",
-          longitude: lng,
-          latitude: lat,
-          ...(Number.isFinite(elevation as number) ? { z: elevation } : {}),
+        // toScreen expects a Point instance, not a longitude/latitude-only literal.
+        // Graphic autocasts geometry without requiring another namespace import.
+        const graphic = new this.ns.Graphic({ geometry: {
+          type: "point", x: lng, y: lat, longitude: lng, latitude: lat,
           spatialReference: { wkid: 4326 },
-        }) as { x?: unknown; y?: unknown } | null | undefined;
+        } }) as { geometry: unknown };
+        let point = graphic.geometry;
+        if (this.isScene) {
+          const sampler = this.view.groundView?.elevationSampler;
+          if (sampler) {
+            try {
+              const sampled = sampler.queryElevation(point);
+              if (sampled && typeof sampled.z === "number" && Number.isFinite(sampled.z) &&
+                  sampled.z !== sampler.noDataValue) point = sampled;
+            } catch {
+              // The SDK can still sample the ground for a Point with no z.
+            }
+          }
+        }
+        const screen = this.view.toScreen(point) as { x?: unknown; y?: unknown } | null | undefined;
         const x = Number(screen?.x);
         const y = Number(screen?.y);
         // toScreen 返回有限像素值才采用。
@@ -1012,9 +1040,11 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
           return { x, y };
         }
       } catch {
-        // 普通对象 auto-cast 被拒绝 → 走下面的 extent 线性回退。
+        // MapView 可回退到二维投影；SceneView 必须等待有效的三维投影。
       }
     }
+    // A tilted 3D view cannot use extent interpolation; hide until projection is ready.
+    if (this.isScene) return { x: Number.NaN, y: Number.NaN };
     // 回退：把墨卡托坐标在 extent 内做线性插值映射到像素。
     const [width, height] = this.getSize();
     const bounds = this.extentLonLatBounds(this.view.extent);
@@ -1712,13 +1742,14 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     const features = source.resolvedFeatures();
     const zoom = this.getZoom();
     const spec = entry.spec;
-    // 客户端 FeatureLayer 只接受单一几何类型；取多数几何类型并丢弃其他
-    // 类型的要素（与 MapLibre 按几何类型过滤渲染的图层一致）。
-    const geometryType = geometryTypeForFeatures(features);
-    const usable = features.filter(
-      (feature) =>
-        geojsonToEsriGeometryType(feature.geometry?.type) === geometryType &&
-        this.featurePassesFilter(spec, feature, zoom),
+    // 客户端 FeatureLayer 只接受单一几何类型。先按图层 filter 筛选，再对
+    // 通过筛选的要素推断几何类型并丢弃其他类型 —— 顺序不能反：混合几何的
+    // source（如公交路线的折线 + 站点徽标）若先对全量要素取类型，首个要素
+    // 的类型（折线）会强加给所有图层，站点圆点/编号图层将拿不到任何要素。
+    const passing = features.filter((feature) => this.featurePassesFilter(spec, feature, zoom));
+    const geometryType = geometryTypeForFeatures(passing);
+    const usable = passing.filter(
+      (feature) => geojsonToEsriGeometryType(feature.geometry?.type) === geometryType,
     );
     // 原始属性名 → 清洗后 esri 字段名的映射。
     const fieldMap = new Map<string, string>();
@@ -1907,6 +1938,10 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
       haloColor: "rgba(0, 0, 0, 0.85)",
       haloSize: 1.5,
       font: { size, family: "sans-serif", weight: "bold" },
+      // 对应 MapLibre text-anchor center / text-offset [0,0]：
+      // 文案严格水平垂直居中于锚点（如站点徽标圆心），不偏移。
+      horizontalAlignment: "center",
+      verticalAlignment: "middle",
     });
   }
 
@@ -2101,8 +2136,6 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
         wrapper.lngLat = [lngLat[0], lngLat[1]];
         // 锚点变了，立即重投影。
         this.syncMarkers();
-        // SceneView + 地形高程下采样地面高程，让 marker 贴地而非悬空。
-        this.sampleMarkerElevation(wrapper);
         return self;
       },
       addTo: (_map: unknown): unknown => {
@@ -2172,6 +2205,7 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
     this.view.container.appendChild(popup);
     const toPixel = this.screenProjector();
     const px = toPixel(wrapper.lngLat);
+    popup.style.visibility = Number.isFinite(px.x) && Number.isFinite(px.y) ? "" : "hidden";
     popup.style.left = `${px.x}px`;
     // top 再上移 44px，让气泡出现在水滴尖端上方。
     popup.style.top = `${Math.max(0, px.y - 44)}px`;
@@ -2188,98 +2222,6 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
   }
 
   /**
-   * SceneView 下采样 marker 锚点的地面高程，写回 wrapper.elevation 后重投影。
-   * 只在 scene 视图发起一次；MapView 是 2D 无地形概念，直接跳过。
-   * 采样失败静默：marker 退回海平面投影，与旧行为一致。
-   *
-   * 高程查询走 view.map.ground 里的 ElevationLayer：优先 queryElevation
-   * （4.18+，返回带 z 的几何），坐标系必须是 Web Mercator（102100）——
-   * 直接传 4326 会报 spatial-reference-mismatch。坐标换算复用本模块的
-   * lonToMercatorX / latToMercatorY。
-   */
-  private sampleMarkerElevation(wrapper: MarkerWrapper): void {
-    if (wrapper.elevationRequested || !isArcGISSceneView(this.view)) {
-      return;
-    }
-    wrapper.elevationRequested = true;
-    try {
-      const viewLike = this.view as unknown as {
-        map?: { ground?: { layers?: { find?: (cb: (l: unknown) => boolean) => unknown[]; items?: unknown[] } } };
-      };
-      const layers = viewLike.map?.ground?.layers;
-      const items = typeof layers?.find === "function" ? layers.find((l: unknown) => typeof (l as { sampleElevation?: unknown }).sampleElevation === "function" || typeof (l as { queryElevation?: unknown }).queryElevation === "function") : layers?.items;
-      const candidates = Array.isArray(items) ? items : [];
-      const elevationLayer = candidates.find(
-        (l) =>
-          typeof (l as { queryElevation?: unknown }).queryElevation === "function" ||
-          typeof (l as { sampleElevation?: unknown }).sampleElevation === "function",
-      );
-      if (!elevationLayer || !wrapper.lngLat) {
-        return;
-      }
-      const mercX = lonToMercatorX(wrapper.lngLat[0]);
-      const mercY = latToMercatorY(wrapper.lngLat[1]);
-      const mercatorPoint = {
-        type: "point",
-        x: mercX,
-        y: mercY,
-        spatialReference: { wkid: 102100 },
-      };
-      const layerApi = elevationLayer as {
-        queryElevation?: (p: unknown) => Promise<{ z?: unknown }>;
-        sampleElevation?: (p: unknown) => Promise<unknown>;
-      };
-      const readZ = (value: unknown): number | null => {
-        const z = Number(isRecord(value) ? value["z"] : value);
-        return Number.isFinite(z) ? z : null;
-      };
-      let sampled: Promise<number | null>;
-      if (typeof layerApi.queryElevation === "function") {
-        sampled = layerApi
-          .queryElevation(mercatorPoint)
-          .then((geometry) => readZ(geometry))
-          .catch(() => null);
-        // queryElevation 失败时回退 sampleElevation（WGS84 点）。
-        sampled = sampled.then((z) =>
-          z !== null
-            ? z
-            : typeof layerApi.sampleElevation === "function"
-              ? Promise.resolve(
-                  layerApi.sampleElevation({
-                    type: "point",
-                    longitude: wrapper.lngLat?.[0],
-                    latitude: wrapper.lngLat?.[1],
-                    spatialReference: { wkid: 4326 },
-                  }),
-                ).then((v) => (Number.isFinite(Number(v)) ? Number(v) : null)).catch(() => null)
-              : null,
-        );
-      } else if (typeof layerApi.sampleElevation === "function") {
-        sampled = layerApi
-          .sampleElevation({
-            type: "point",
-            longitude: wrapper.lngLat[0],
-            latitude: wrapper.lngLat[1],
-            spatialReference: { wkid: 4326 },
-          })
-          .then((v) => (Number.isFinite(Number(v)) ? Number(v) : null))
-          .catch(() => null);
-      } else {
-        return;
-      }
-      void sampled
-        .then((elevation) => {
-          if (elevation !== null) {
-            wrapper.elevation = elevation;
-            this.syncMarkers();
-          }
-        });
-    } catch {
-      // ground 结构不符合预期时静默跳过。
-    }
-  }
-
-  /**
    * 把每个 marker 重投影到当前屏幕位置（视图 zoom/extent/rotation/camera
    * 变化时由构造函数的 watch 触发）；已展示的 popup 跟随移动。
    */
@@ -2288,13 +2230,17 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
       // 无 marker 时跳过投影计算。
       return;
     }
+    const toPixel = this.screenProjector();
     for (const wrapper of this.markers) {
       if (!wrapper.lngLat) {
         // 尚未 setLngLat 的 marker 没有锚点可投影。
         continue;
       }
-      // 带 z（地面高程）投影；z 缺省时与旧路径一致按海平面处理。
-      const px = this.projectPoint(wrapper.lngLat[1], wrapper.lngLat[0], wrapper.elevation);
+      const px = toPixel(wrapper.lngLat);
+      const visible = Number.isFinite(px.x) && Number.isFinite(px.y);
+      wrapper.element.style.visibility = visible ? "" : "hidden";
+      if (wrapper.popupElement) wrapper.popupElement.style.visibility = visible ? "" : "hidden";
+      if (!visible) continue;
       wrapper.element.style.left = `${px.x}px`;
       wrapper.element.style.top = `${px.y}px`;
       // 只跟随已挂载且定位过的 popup。
@@ -2334,6 +2280,8 @@ export class ArcGISMapShim implements GeoAgentMapSurface {
    * 同步已脱离的图层。
    */
   destroy(): void {
+    this.groundSamplerHandle?.remove();
+    this.groundSamplerHandle = null;
     // 逐个移除 camera/zoom/extent/rotation watch。
     for (const handle of this.watchHandles) {
       handle.remove();
