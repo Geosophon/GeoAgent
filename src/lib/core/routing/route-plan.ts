@@ -20,6 +20,11 @@ import { searchPlaceChain, type PlaceSearchOptions } from '../geocoding/place-se
 /** 路径规划的配置：天地图 key、端点（可指向宿主代理）与超时。 */
 export interface RoutePlanOptions {
   /**
+   * 规划服务提供方。缺省自动判定：配置了天地图 key/端点时用天地图，
+   * 否则配置了高德 key/端点时用高德；显式传入优先。
+   */
+  provider?: 'tianditu' | 'amap';
+  /**
    * 天地图直连 key。未提供且端点是官方默认地址时无法发起请求；
    * 宿主也可把端点指向自建代理（由代理服务端持有 key）。
    */
@@ -34,6 +39,23 @@ export interface RoutePlanOptions {
    * @default 'https://api.tianditu.gov.cn/transit'
    */
   tiandituTransitUrl?: string;
+  /**
+   * 高德（Web 服务）直连 key。浏览器直连会被 CORS 拦截，宿主通常把
+   * 端点指向自建代理（由代理服务端持有 key）。
+   */
+  amapKey?: string;
+  /**
+   * 高德驾车规划端点。@default 'https://restapi.amap.com/v3/direction/driving'
+   */
+  amapDriveUrl?: string;
+  /**
+   * 高德公交规划端点。@default 'https://restapi.amap.com/v3/direction/transit/integrated'
+   */
+  amapTransitUrl?: string;
+  /**
+   * 高德公交规划必需的起点城市（如 '武汉'）：Web 服务拒绝无 city 请求。
+   */
+  amapCity?: string;
   /** 单次请求超时（毫秒）。@default 15_000 */
   timeoutMs?: number;
 }

@@ -50,7 +50,9 @@ import {
   type RoutePlanOptions,
   type RoutePoint,
   type RouteStation,
+  type TransitLineParsed,
 } from "../routing/route-plan";
+import { planAmapDriveRoute, planAmapTransitRoutes } from "../routing/amap-route-plan";
 import type { GeoAgentPlan } from "../types";
 
 /** 通用 JSON 对象类型：键为 string、值为任意 unknown 的宽松记录。 */
@@ -1447,22 +1449,37 @@ export abstract class GeoAgentTools {
       this.resolveRoutePlace(destinationText),
     ]);
     const options = this.routePlan ?? {};
+    // 提供方判定：显式 provider 优先；否则配置了天地图用天地图，
+    // 只配了高德时自动切高德（两者共存时默认仍走天地图）。
+    const provider = options.provider ??
+      ((options.tiandituKey || options.tiandituDriveUrl || options.tiandituTransitUrl)
+        ? "tianditu"
+        : ((options.amapKey || options.amapDriveUrl || options.amapTransitUrl) ? "amap" : "tianditu"));
     const routeLabel = origin.name ?? originText;
     let result;
+    let transitLines: TransitLineParsed[] | null = null;
     if (mode === "drive") {
       const style = args.style == null ? 0 : numberArg(args, "style");
-      const parsed = await planDriveRoute(origin, destination, options, style);
+      // 提供方二选一：高德（GCJ-02 转换在模块内处理）或天地图（WGS-84 直出）。
+      const parsed = provider === "amap"
+        ? await planAmapDriveRoute(origin, destination, options, style)
+        : await planDriveRoute(origin, destination, options, style);
       result = buildRoutePlanResult("drive", origin, destination, {
         ...parsed,
         segments: parsed.steps.map((step) => ({ coords: [], text: step.text })),
       });
     } else {
-      const linetype = args.linetype == null ? 1 : numberArg(args, "linetype");
-      const lines = await planTransitRoutes(origin, destination, options, linetype);
-      if (lines.length === 0) {
-        throw new Error("Tianditu transit service returned no route for this origin/destination.");
+      // 公交：两条提供方共用同一套候选方案解析/绘制体。
+      if (provider === "amap") {
+        transitLines = await planAmapTransitRoutes(origin, destination, options);
+      } else {
+        const linetype = args.linetype == null ? 1 : numberArg(args, "linetype");
+        transitLines = await planTransitRoutes(origin, destination, options, linetype);
       }
-      const best = lines[0];
+      if (!transitLines || transitLines.length === 0) {
+        throw new Error("Transit service returned no route for this origin/destination.");
+      }
+      const best = transitLines[0];
       // 按行车顺序收集站点锚点：起点 → 各段上下车站 → 终点，相邻去重；
       // 缺坐标的站（如步行接驳）跳过，徽标必须锚定经纬度。
       const stations: RouteStation[] = [];
@@ -1497,7 +1514,7 @@ export abstract class GeoAgentTools {
         steps: best.segments.map((s) => ({ text: s.text, distanceM: s.distanceM, durationSec: s.durationSec })),
         segments: best.segments.map((s) => ({ coords: s.coords, text: s.text, segType: s.type })),
         stations,
-        alternatives: lines.slice(1, 4).map(
+        alternatives: transitLines.slice(1, 4).map(
           (line, i) =>
             "方案" + (i + 2) + "：" + Math.round(line.durationSec / 60) + "分钟 / " +
             (Math.round((line.distanceM / 1000) * 10) / 10) + "km",

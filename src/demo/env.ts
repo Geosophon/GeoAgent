@@ -48,7 +48,17 @@ export function readDemoPlaceSearchConfig() {
  * 代理时返回 undefined（规划工具会给出缺 key 提示）。
  */
 export function readDemoRoutePlanConfig() {
-  return import.meta.env.DEV
-    ? { tiandituDriveUrl: '/api/tianditu/drive', tiandituTransitUrl: '/api/tianditu/transit' }
-    : undefined;
+  if (!import.meta.env.DEV) return undefined;
+  // .env 里 VITE_AMAP_ROUTE_PROVIDER=1（或 true）时切到高德：端点走同源代理，
+  // 服务端持有 AMAP_SERVER_KEY（不带 VITE_ 前缀，不会被内联进客户端包）；
+  // 公交还需 VITE_AMAP_CITY（起点城市，默认武汉）。
+  const useAmap = /^(1|true|yes)$/i.test(String(import.meta.env.VITE_AMAP_ROUTE_PROVIDER ?? ''));
+  return useAmap
+    ? {
+        provider: 'amap' as const,
+        amapDriveUrl: '/api/amap/drive',
+        amapTransitUrl: '/api/amap/transit',
+        amapCity: String(import.meta.env.VITE_AMAP_CITY ?? '武汉').trim() || '武汉',
+      }
+    : { tiandituDriveUrl: '/api/tianditu/drive', tiandituTransitUrl: '/api/tianditu/transit' };
 }

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'path';
 import dts from 'vite-plugin-dts';
 import { tiandituSearchProxy } from './vite.tianditu';
+import { amapProxy } from './vite.amap';
 
 export default defineConfig(({ mode }) => ({
   envPrefix: ['VITE_', 'LLM_'],
@@ -14,6 +15,8 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     tiandituSearchProxy(loadEnv(mode, process.cwd(), 'TIANDITU_').TIANDITU_SERVER_KEY),
+    amapProxy(loadEnv(mode, process.cwd(), 'AMAP_').AMAP_SERVER_KEY),
+    // 显式开关：.env 里 AMAP_ROUTE_PROVIDER=1 时 plan_drive/plan_transit 走高德代理。
     react(),
     tailwindcss(),
     dts({
