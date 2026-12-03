@@ -53,8 +53,9 @@ export function formatNumericValue(value: number, step: number): string {
  * ```
  */
 export function generateId(prefix?: string): string {
-  // 用随机数转 36 进制并截取 7 个字符作为 ID 主体，碰撞概率足够低。
-  const id = Math.random().toString(36).substring(2, 9);
+  // 用 crypto.randomUUID（122 位随机熵）去掉连字符后截取 7 个字符作为
+  // ID 主体；相比 Math.random 不可预测且不会重复占用随机流。
+  const id = crypto.randomUUID().replace(/-/g, '').substring(0, 7);
   // 有前缀时拼接为 "prefix-id"，否则直接返回 ID。
   return prefix ? `${prefix}-${id}` : id;
 }

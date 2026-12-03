@@ -1,58 +1,11 @@
 // Flat ESLint config for ESLint 9. The `lint` script predates flat config and
 // previously failed outright ("couldn't find an eslint.config file"), so this
 // config restores `pnpm lint`. Uses only packages already in devDependencies
-// (no @eslint/js / globals meta-packages): core rules are referenced by name
+// (globals comes from the `globals` package): core rules are referenced by name
 // and the TypeScript plugin by its direct import.
+import globals from 'globals';
 import typescriptEslint from '@typescript-eslint/eslint-plugin';
 import typescriptParser from '@typescript-eslint/parser';
-
-// Browser + Node globals the sources and tests actually reference.
-const browserGlobals = {
-  window: 'readonly',
-  document: 'readonly',
-  navigator: 'readonly',
-  location: 'readonly',
-  sessionStorage: 'readonly',
-  localStorage: 'readonly',
-  console: 'readonly',
-  fetch: 'readonly',
-  Response: 'readonly',
-  URL: 'readonly',
-  setTimeout: 'readonly',
-  clearTimeout: 'readonly',
-  setInterval: 'readonly',
-  clearInterval: 'readonly',
-  requestAnimationFrame: 'readonly',
-  cancelAnimationFrame: 'readonly',
-  AbortController: 'readonly',
-  ResizeObserver: 'readonly',
-  MutationObserver: 'readonly',
-  CustomEvent: 'readonly',
-  Event: 'readonly',
-  FocusEvent: 'readonly',
-  KeyboardEvent: 'readonly',
-  MouseEvent: 'readonly',
-  Element: 'readonly',
-  HTMLElement: 'readonly',
-  HTMLDivElement: 'readonly',
-  HTMLInputElement: 'readonly',
-  HTMLTextAreaElement: 'readonly',
-  HTMLSelectElement: 'readonly',
-  HTMLDetailsElement: 'readonly',
-  HTMLButtonElement: 'readonly',
-  HTMLUListElement: 'readonly',
-  HTMLLIElement: 'readonly',
-  HTMLSpanElement: 'readonly',
-  HTMLLabelElement: 'readonly',
-  SVGElement: 'readonly',
-  SVGSVGElement: 'readonly',
-  CSSStyleDeclaration: 'readonly',
-  DOMRect: 'readonly',
-  getComputedStyle: 'readonly',
-  FileReader: 'readonly',
-  Blob: 'readonly',
-  File: 'readonly',
-};
 
 const commonRules = {
   eqeqeq: ['error', 'smart'],
@@ -115,7 +68,7 @@ export default [
         sourceType: 'module',
         ecmaFeatures: { jsx: true },
       },
-      globals: browserGlobals,
+      globals: globals.browser,
     },
     plugins: {
       '@typescript-eslint': typescriptEslint,
