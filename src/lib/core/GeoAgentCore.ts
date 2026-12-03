@@ -30,11 +30,12 @@ import type {
   GeoAgentState,
   GeoAgentStatusState,
 } from './types';
-import { ENGINE_LABELS, generateEntryId, markdownHeading, syncEntryIdCounter } from './entry-support';
+import { ENGINE_LABELS, generateEntryId, markdownHeading } from './entry-support';
 import { ModelListService, type ModelListContext } from './provider/model-list';
 import { BROWSER_MAP_SYSTEM_PROMPT, codeExecutionPrompt, engineCapabilityPrompt } from './prompts';
 import { BASE_PROVIDER_CONFIGS, DEFAULT_PROVIDER, defaultModelFor } from './provider/provider-configs';
 import { localGet, localRemove, localSet, storageGet, storageRemove, storageSet } from './storage/web-storage-helpers';
+import { parsePersistedConversation, serializeConversationEntries } from './conversation/persistence';
 
 // 兼容导出：prompt 组装函数已迁至 ./prompts，测试与宿主仍可从这里导入。
 export { codeExecutionPrompt, engineCapabilityPrompt } from './prompts';
@@ -989,44 +990,17 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     if (!this.options.persistConversation) return;
     const raw = localGet(this.conversationStorageKey());
     if (!raw) return;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      const list = (parsed as { entries?: unknown })?.entries;
-      if (!Array.isArray(list)) return;
-      const restored: GeoAgentConversationEntry[] = [];
-      for (const item of list) {
-        const record = item as Partial<GeoAgentConversationEntry> | null;
-        const role = record?.role;
-        if (
-          !record ||
-          typeof record.id !== 'string' ||
-          typeof record.content !== 'string' ||
-          (role !== 'system' && role !== 'user' && role !== 'assistant' && role !== 'tool' && role !== 'error')
-        ) {
-          continue;
-        }
-        restored.push(
-          record.markdown === true
-            ? { id: record.id, role, content: record.content, markdown: true }
-            : { id: record.id, role, content: record.content },
-        );
-      }
-      if (!restored.length) return;
-      for (const entry of restored) {
-        const match = /^geoagent-entry-(\d+)$/.exec(entry.id);
-        if (match) syncEntryIdCounter(Number(match[1]));
-      }
-      this.entries = restored;
-    } catch {
-      // JSON 损坏时忽略持久化数据，从空白会话开始。
-    }
+    const restored = parsePersistedConversation(raw);
+    if (restored) this.entries = restored;
   }
 
   /** 立即把当前会话条目写入 localStorage（persistConversation 开启时）。 */
   private persistConversationNow(): void {
     if (!this.options.persistConversation) return;
-    const entries = this.entries.slice(-PERSISTED_CONVERSATION_LIMIT);
-    localSet(this.conversationStorageKey(), JSON.stringify({ version: 1, entries }));
+    localSet(
+      this.conversationStorageKey(),
+      serializeConversationEntries(this.entries, PERSISTED_CONVERSATION_LIMIT),
+    );
   }
 
   /** 防抖调度一次会话持久化写入，合并流式输出期间的密集更新。 */
