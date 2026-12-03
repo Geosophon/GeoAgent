@@ -50,6 +50,12 @@ describe('formatNumericValue', () => {
     expect(formatNumericValue(5, 0)).toBe('5');
   });
 
+  it('rejects invalid steps (NaN, negative, Infinity)', () => {
+    expect(() => formatNumericValue(5, Number.NaN)).toThrow(/non-negative finite/);
+    expect(() => formatNumericValue(5, -0.1)).toThrow(/non-negative finite/);
+    expect(() => formatNumericValue(5, Number.POSITIVE_INFINITY)).toThrow(/non-negative finite/);
+  });
+
   it('rounds to appropriate decimal places', () => {
     expect(formatNumericValue(0.12345, 0.01)).toBe('0.12');
     expect(formatNumericValue(0.999, 0.1)).toBe('1.0');

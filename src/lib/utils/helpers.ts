@@ -33,6 +33,11 @@ export function clamp(value: number, min: number, max: number): number {
  * ```
  */
 export function formatNumericValue(value: number, step: number): string {
+  // 步长必须是非负有限数：NaN/负数会让 Math.log10 产生无意义的小数位，
+  // value.toFixed(NaN) 更是直接抛 RangeError——在入口快速失败并给出明确信息。
+  if (!Number.isFinite(step) || step < 0) {
+    throw new Error(`formatNumericValue: step must be a non-negative finite number, got ${step}`);
+  }
   // 步长为 0 时无需推算小数位，直接输出原值。
   if (step === 0) return value.toString();
   // 10 的负指数：如 step=0.1 → -floor(-1)=1 位小数；step>=1 时结果为 0 位（clamp 到非负）。
