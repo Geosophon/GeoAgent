@@ -44,6 +44,7 @@ import {
   spatialAnalysisCommands,
 } from "./commands/basic-commands";
 import { routingCommands } from "./commands/routing-commands";
+import { sourceLayerStyleCommands } from "./commands/source-layer-style-commands";
 import {
   MAP_EVENT_TIMEOUT_MS,
   clampUnit,
@@ -854,243 +855,29 @@ export abstract class GeoAgentTools {
     };
   }
 
-  /** source/layer/style 操作命令：来源与图层增删、排序、paint/layout/filter、可见性与透明度。 */
+  /** source/layer/style 操作命令：委托给 commands/source-layer-style-commands。 */
   private sourceLayerStyleCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
-    return {
-      add_map_source: async (args) => {
-        const sourceId = stringArg(args, "source_id");
-        if (!sourceId) {
-          throw new Error("add_map_source requires source_id.");
-        }
-        // 以 sourceId 作为 overlay 名登记，使 remove/clear 能按名追踪。
-        await this.addNativeOverlay({
-          name: sourceId,
-          sourceSpecs: {
-            [sourceId]: objectArg(args, "source") as SourceSpecification,
-          },
-        });
-        return `Added MapLibre source ${sourceId}.`;
-      },
-      remove_map_source: async (args) => {
-        // 破坏性操作：先校验宿主是否放行。
-        this.requireDestructiveApproval("Source removal");
-        const sourceId = stringArg(args, "source_id");
-        if (!sourceId) {
-          throw new Error("remove_map_source requires source_id.");
-        }
-        // 有活动图层依赖该 source 时拒绝删除，避免渲染残缺。
-        const dependentLayers = this.layersUsingSource(sourceId);
-        if (dependentLayers.length > 0) {
-          throw new Error(
-            `Cannot remove source ${sourceId}; active layers depend on it: ${dependentLayers.join(", ")}`,
-          );
-        }
-        const overlayName = this.overlayNameForSource(sourceId);
-        if (overlayName && this.overlays.get(overlayName)?.terrain?.source === sourceId) {
-          // source 被 terrain overlay 引用：整体移除该 overlay（含 terrain 清理）。
-          this.removeOverlay(overlayName);
-        } else {
-          if (!this.map.getSource(sourceId)) {
-            throw new Error(`Source not found: ${sourceId}`);
-          }
-          this.map.removeSource(sourceId);
-          // 同步清理 overlay 记账中对该 source 的引用。
-          this.pruneOverlaySource(sourceId);
-        }
-        return `Removed MapLibre source ${sourceId}.`;
-      },
-      add_map_layer: async (args) => {
-        const layer = objectArg(args, "layer") as LayerSpecification;
-        if (!layer.id) {
-          throw new Error("add_map_layer requires layer.id.");
-        }
-        const beforeId = stringArg(args, "before_id") || undefined;
-        // 在这里提前校验 beforeId，让代理在每个引擎上都拿到可操作的错误
-        // （原生 MapLibre 只会记录 error 事件并静默跳过）。
-        if (beforeId && !this.map.getLayer(beforeId)) {
-          throw new Error(`Cannot add layer ${layer.id}; before_id not found: ${beforeId}`);
-        }
-        await this.addNativeOverlay({
-          name: layer.id,
-          layerSpecs: [{ layer, beforeId }],
-        });
-        return `Added MapLibre layer ${layer.id}.`;
-      },
-      remove_map_layer: async (args) => {
-        this.requireDestructiveApproval("Layer removal");
-        const layerId = stringArg(args, "layer_id");
-        if (!layerId) {
-          throw new Error("remove_map_layer requires layer_id.");
-        }
-        if (!this.map.getLayer(layerId)) {
-          throw new Error(`Layer not found: ${layerId}`);
-        }
-        this.map.removeLayer(layerId);
-        // 从 overlay 记账中剪除该图层的引用；全部引用耗尽的 native overlay 一并注销。
-        this.pruneOverlayLayer(layerId);
-        return `Removed MapLibre layer ${layerId}.`;
-      },
-      move_layer: async (args) => {
-        const layerId = stringArg(args, "layer_id");
-        const beforeId = stringArg(args, "before_id") || undefined;
-        // 目标图层与参照图层都必须存在。
-        this.requireLayer(layerId);
-        if (beforeId) {
-          this.requireLayer(beforeId);
-        }
-        this.map.moveLayer(layerId, beforeId);
-        // 同步记录新的插入位置，保证样式切换重放后次序一致。
-        this.updateOverlayLayerBeforeId(layerId, beforeId);
-        return `Moved layer ${layerId}.`;
-      },
-      set_paint_property: async (args) => {
-        const layerId = stringArg(args, "layer_id");
-        const property = stringArg(args, "property");
-        this.requireLayer(layerId);
-        if (!property) {
-          throw new Error("set_paint_property requires property.");
-        }
-        this.map.setPaintProperty(layerId, property, args.value);
-        // 把修改同步进 overlay 记账的 layer 规格，供样式切换后重放。
-        this.updateOverlayLayerSpec(layerId, (layer) => {
-          layer.paint = {
-            ...(layer.paint ?? {}),
-            [property]: args.value,
-          } as LayerSpecification["paint"];
-        });
-        return `Updated paint property ${property} on ${layerId}.`;
-      },
-      set_layout_property: async (args) => {
-        const layerId = stringArg(args, "layer_id");
-        const property = stringArg(args, "property");
-        this.requireLayer(layerId);
-        if (!property) {
-          throw new Error("set_layout_property requires property.");
-        }
-        this.map.setLayoutProperty(layerId, property, args.value);
-        this.updateOverlayLayerSpec(layerId, (layer) => {
-          layer.layout = {
-            ...(layer.layout ?? {}),
-            [property]: args.value,
-          } as LayerSpecification["layout"];
-        });
-        return `Updated layout property ${property} on ${layerId}.`;
-      },
-      set_layer_filter: async (args) => {
-        const layerId = stringArg(args, "layer_id");
-        this.requireLayer(layerId);
-        // 必须显式带 filter 键（null 表示清除），避免漏传被误当成"无操作"。
-        if (!("filter" in args)) {
-          throw new Error("set_layer_filter requires filter (use null to clear).");
-        }
-        const filter = args.filter === null ? null : (args.filter as FilterSpecification);
-        this.map.setFilter(layerId, filter);
-        this.updateOverlayLayerSpec(layerId, (layer) => {
-          const mutableLayer = layer as LayerSpecification & {
-            filter?: FilterSpecification;
-          };
-          if (filter == null) {
-            delete mutableLayer.filter;
-          } else {
-            mutableLayer.filter = filter;
-          }
-        });
-        return `Updated filter on ${layerId}.`;
-      },
-      update_geojson_source: async (args) => {
-        const requestedSourceId = stringArg(args, "source_id");
-        // 允许传图层名：自动解析为其约定的 `{name}-source`。
-        const sourceId = this.resolveGeoJsonSourceId(requestedSourceId);
-        const source = this.map.getSource(sourceId) as {
-          setData?: (data: GeoJSON.GeoJSON) => void;
-        };
-        // 只有 geojson source 才有 setData；其它类型/不存在的 source 报错。
-        if (!source?.setData) {
-          throw new Error(`GeoJSON source not found or not updateable: ${requestedSourceId}`);
-        }
-        const data = await this.resolveGeoJsonData(args.data);
-        this.assertCommandActive();
-        const sourceSpec = this.overlayForSource(sourceId)?.sourceSpecs?.[sourceId];
-        if (sourceSpec?.type === "geojson" && sourceSpec.cluster) {
-          this.validateFeatureCollection(data, ["Point"], "Cluster source");
-        }
-        source.setData(data);
-        // 同步更新记账中的 source 规格与原始数据，保证重放一致性。
-        this.updateOverlaySourceSpec(sourceId, (sourceSpec) => {
-          if (sourceSpec.type === "geojson") {
-            (sourceSpec as { data?: unknown }).data = data;
-          }
-        });
-        const overlay = this.overlayForSource(sourceId);
-        if (overlay?.kind === "geojson") {
-          overlay.data = data;
-        }
-        return `Updated GeoJSON source ${sourceId}.`;
-      },
-      set_layer_visibility: async (args) => {
-        const name = stringArg(args, "name");
-        const overlay = this.overlays.get(name);
-        const visibility = args.visible ? "visible" : "none";
-        if (overlay) {
-          // marker 没有 style layer，改为切换 marker 元素的 display，
-          // 避免工具声称成功而 marker 仍停留在屏幕上。
-          if (overlay.kind === "marker" && overlay.marker) {
-            overlay.marker.getElement().style.display = args.visible ? "" : "none";
-            return `Layer ${name} visibility updated.`;
-          }
-          // 逐个切换该 overlay 名下所有图层的可见性。
-          for (const layerId of overlay.layerIds) {
-            if (this.map.getLayer(layerId)) {
-              this.map.setLayoutProperty(layerId, "visibility", visibility);
-            }
-          }
-          return `Layer ${name} visibility updated.`;
-        }
-        // 不在注册表里：退而按 layer id 直查 style。
-        if (this.map.getLayer(name)) {
-          this.map.setLayoutProperty(name, "visibility", visibility);
-          return `Layer ${name} visibility updated.`;
-        }
-        throw new Error(`Layer not found: ${name}`);
-      },
-      set_layer_opacity: async (args) => {
-        const name = stringArg(args, "name");
-        const opacity = Math.max(0, Math.min(1, numberArg(args, "opacity")));
-        const overlay = this.overlays.get(name);
-        // 命中 overlay 时作用于其全部图层，否则把 name 当作 layer id 直查。
-        const layerIds = overlay ? overlay.layerIds : [name];
-        let changed = false;
-        for (const layerId of layerIds) {
-          // 真实地图返回 StyleLayer、shim 返回注册表 spec：这里只读类型字段。
-          const layer = this.map.getLayer(layerId) as { type?: string } | undefined;
-          if (!layer) {
-            continue;
-          }
-          // 透明度属性随图层类型不同，逐一映射；不支持的类型跳过。
-          const prop =
-            layer.type === "raster"
-              ? "raster-opacity"
-              : layer.type === "fill"
-                ? "fill-opacity"
-                : layer.type === "line"
-                  ? "line-opacity"
-                  : layer.type === "circle"
-                    ? "circle-opacity"
-                    : null;
-          if (prop) {
-            this.map.setPaintProperty(layerId, prop, opacity);
-            changed = true;
-          }
-        }
-        // 一个图层都没改到：要么图层不存在，要么类型不支持透明度。
-        if (!changed) {
-          throw new Error(`Layer not found or opacity unsupported: ${name}`);
-        }
-        return `Layer ${name} opacity updated.`;
-      },
-    };
+    return sourceLayerStyleCommands({
+      map: this.map,
+      overlays: this.overlays,
+      addNativeOverlay: (overlay) => this.addNativeOverlay(overlay),
+      requireDestructiveApproval: (action) => this.requireDestructiveApproval(action),
+      layersUsingSource: (sourceId) => this.layersUsingSource(sourceId),
+      overlayNameForSource: (sourceId) => this.overlayNameForSource(sourceId),
+      removeOverlay: (name) => this.removeOverlay(name),
+      pruneOverlaySource: (sourceId) => this.pruneOverlaySource(sourceId),
+      pruneOverlayLayer: (layerId) => this.pruneOverlayLayer(layerId),
+      requireLayer: (layerId) => this.requireLayer(layerId),
+      updateOverlayLayerBeforeId: (layerId, beforeId) => this.updateOverlayLayerBeforeId(layerId, beforeId),
+      updateOverlayLayerSpec: (layerId, update) => this.updateOverlayLayerSpec(layerId, update),
+      updateOverlaySourceSpec: (sourceId, update) => this.updateOverlaySourceSpec(sourceId, update),
+      resolveGeoJsonSourceId: (sourceId) => this.resolveGeoJsonSourceId(sourceId),
+      resolveGeoJsonData: (value) => this.resolveGeoJsonData(value),
+      assertCommandActive: () => this.assertCommandActive(),
+      validateFeatureCollection: (data, geometryTypes, label) => this.validateFeatureCollection(data, geometryTypes, label),
+      overlayForSource: (sourceId) => this.overlayForSource(sourceId),
+    });
   }
-
   /** 脚本执行命令：委托给 commands/basic-commands。 */
   private scriptCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
     return scriptCommands({
