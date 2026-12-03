@@ -32,7 +32,7 @@ import {
   buildScriptTool,
   type ToolDefContext,
 } from "./tool-defs";
-import { searchPlaceChain, type PlaceSearchOptions } from "../geocoding/place-search";
+import type { PlaceSearchOptions } from "../geocoding/place-search";
 import {
   buildRoutePlanResult,
   parseCoordinateText,
@@ -46,7 +46,14 @@ import {
 } from "../routing/route-plan";
 import { planAmapDriveRoute, planAmapTransitRoutes } from "../routing/amap-route-plan";
 import type { GeoAgentPlan } from "../types";
-import { mapStateCommands, planCommands, spatialAnalysisCommands } from "./commands/basic-commands";
+import {
+  mapStateCommands,
+  navigationCommands,
+  placeSearchCommands,
+  planCommands,
+  scriptCommands,
+  spatialAnalysisCommands,
+} from "./commands/basic-commands";
 import {
   MAP_EVENT_TIMEOUT_MS,
   clampUnit,
@@ -655,28 +662,9 @@ export abstract class GeoAgentTools {
     });
   }
 
-  /**
-   * 地名/地址搜索命令：search_place。跑 geocoding 模块的三级回退链
-   * （天地图 → ArcGIS geocoder → LLM 指引），视口包围盒作为天地图查询的
-   * focusRectangle 传入，使结果向当前视野倾斜。
-   */
+  /** 地名/地址搜索命令：委托给 commands/basic-commands。 */
   private placeSearchCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
-    return {
-      search_place: async (args) => {
-        const query = stringArg(args, "query");
-        const bounds = this.map.getBounds();
-        return searchPlaceChain(
-          query,
-          this.placeSearch ?? {},
-          {
-            west: bounds.getWest(),
-            south: bounds.getSouth(),
-            east: bounds.getEast(),
-            north: bounds.getNorth(),
-          },
-        );
-      },
-    };
+    return placeSearchCommands({ map: this.map, placeSearch: this.placeSearch });
   }
 
   /**
@@ -834,42 +822,13 @@ export abstract class GeoAgentTools {
     return this.map.jumpTo({ center, zoom });
   }
 
-  /** 视角导航命令：中心点、飞行、缩放、范围缩放。 */
+  /** 视角导航命令：委托给 commands/basic-commands。 */
   private navigationCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
-    return {
-      set_center: async (args) => {
-        // zoom 与 lat/lon 一样走有限数值校验，坏值会干净地报错，
-        // 而不是把 NaN 交给相机。
-        const zoom = args.zoom == null ? this.map.getZoom() : numberArg(args, "zoom");
-        const center: [number, number] = [numberArg(args, "lon"), numberArg(args, "lat")];
-        await this.runCameraAction(() => this.setCenterCamera(center, zoom));
-        return "Centered map.";
-      },
-      fly_to: async (args) => {
-        // zoom 缺省保持当前级别；numberArg 校验传入了的 zoom。
-        const zoom = args.zoom == null ? this.map.getZoom() : numberArg(args, "zoom");
-        await this.runCameraAction(() => this.map.flyTo({
-          center: [numberArg(args, "lon"), numberArg(args, "lat")],
-          zoom,
-        }));
-        return "Moved map.";
-      },
-      set_zoom: async (args) => {
-        await this.runCameraAction(() => this.map.setZoom(numberArg(args, "zoom")));
-        return "Zoom updated.";
-      },
-      zoom_to_bounds: async (args) => {
-        // fitBounds 带 48px 内边距与 maxZoom 16，避免小范围时过度放大。
-        await this.runCameraAction(() => this.map.fitBounds(
-          [
-            [numberArg(args, "west"), numberArg(args, "south")],
-            [numberArg(args, "east"), numberArg(args, "north")],
-          ],
-          { padding: 48, maxZoom: 16 },
-        ));
-        return "Zoomed to bounds.";
-      },
-    };
+    return navigationCommands({
+      map: this.map,
+      runCameraAction: (action) => this.runCameraAction(action),
+      setCenterCamera: (center, zoom) => this.setCenterCamera(center, zoom),
+    });
   }
 
   /** Await promise-based cameras or the movement event on synchronous map APIs. */
@@ -1277,17 +1236,13 @@ export abstract class GeoAgentTools {
     };
   }
 
-  /** 脚本执行命令：任意 MapLibre JavaScript 片段（受权限开关门控）。 */
+  /** 脚本执行命令：委托给 commands/basic-commands。 */
   private scriptCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
-    return {
-      run_maplibre_script: async (args) => {
-        if (!this.allowCodeExecution()) {
-          throw new Error(`${this.engineDisplayName()} JavaScript execution is disabled.`);
-        }
-        // 分发到共享脚本执行器；引擎绑定由子类提供。
-        return this.runEngineScript(args);
-      },
-    };
+    return scriptCommands({
+      allowCodeExecution: () => this.allowCodeExecution(),
+      engineDisplayName: () => this.engineDisplayName(),
+      runEngineScript: (args) => this.runEngineScript(args),
+    });
   }
   /**
    * 等待地图触发一次指定事件（如 style.load、idle、render）。

@@ -5,7 +5,8 @@
  * 从 geoagent-tools.ts 抽出；宿主状态经 context 注入，命令体与原实现一致。
  */
 import type { FilterSpecification } from "maplibre-gl";
-import { stringArg } from "../args";
+import { numberArg, stringArg } from "../args";
+import { searchPlaceChain, type PlaceSearchOptions } from "../../geocoding/place-search";
 import type { GeoAgentPlan } from "../../types";
 import type {
   GeoAgentMapSurface,
@@ -262,6 +263,111 @@ export function mapStateCommands(
         .queryRenderedFeatures(point, layers.length ? { layers } : {})
         .slice(0, 50)
         .map((feature) => ctx.serializableFeature(feature));
+    },
+  };
+}
+
+/** 地名搜索命令的宿主面。 */
+export interface PlaceSearchCommandsContext {
+  /** 地图 surface（读视口包围盒作为搜索焦点）。 */
+  map: GeoAgentMapSurface;
+  /** 地名搜索配置（未配置时按 `{}` 处理）。 */
+  placeSearch: PlaceSearchOptions | undefined;
+}
+
+/** 地名/地址搜索命令：search_place，走天地图 → ArcGIS → LLM 三级回退链。 */
+export function placeSearchCommands(
+  ctx: PlaceSearchCommandsContext,
+): Record<string, (args: JsonObject) => Promise<unknown>> {
+  return {
+    search_place: async (args) => {
+      const query = stringArg(args, "query");
+      const bounds = ctx.map.getBounds();
+      return searchPlaceChain(
+        query,
+        ctx.placeSearch ?? {},
+        {
+          west: bounds.getWest(),
+          south: bounds.getSouth(),
+          east: bounds.getEast(),
+          north: bounds.getNorth(),
+        },
+      );
+    },
+  };
+}
+
+/** 视角导航命令的宿主面。 */
+export interface NavigationCommandsContext {
+  /** 地图 surface。 */
+  map: GeoAgentMapSurface;
+  /** 相机动作执行体（await/超时/中止统一处理）。 */
+  runCameraAction(action: () => unknown): Promise<void>;
+  /** 中心点跳转（子类可覆写以适配引擎差异）。 */
+  setCenterCamera(center: [number, number], zoom: number): unknown;
+}
+
+/** 视角导航命令：中心点、飞行、缩放、范围缩放。 */
+export function navigationCommands(
+  ctx: NavigationCommandsContext,
+): Record<string, (args: JsonObject) => Promise<unknown>> {
+  return {
+    set_center: async (args) => {
+      // zoom 与 lat/lon 一样走有限数值校验，坏值会干净地报错，
+      // 而不是把 NaN 交给相机。
+      const zoom = args.zoom == null ? ctx.map.getZoom() : numberArg(args, "zoom");
+      const center: [number, number] = [numberArg(args, "lon"), numberArg(args, "lat")];
+      await ctx.runCameraAction(() => ctx.setCenterCamera(center, zoom));
+      return "Centered map.";
+    },
+    fly_to: async (args) => {
+      // zoom 缺省保持当前级别；numberArg 校验传入了的 zoom。
+      const zoom = args.zoom == null ? ctx.map.getZoom() : numberArg(args, "zoom");
+      await ctx.runCameraAction(() => ctx.map.flyTo({
+        center: [numberArg(args, "lon"), numberArg(args, "lat")],
+        zoom,
+      }));
+      return "Moved map.";
+    },
+    set_zoom: async (args) => {
+      await ctx.runCameraAction(() => ctx.map.setZoom(numberArg(args, "zoom")));
+      return "Zoom updated.";
+    },
+    zoom_to_bounds: async (args) => {
+      // fitBounds 带 48px 内边距与 maxZoom 16，避免小范围时过度放大。
+      await ctx.runCameraAction(() => ctx.map.fitBounds(
+        [
+          [numberArg(args, "west"), numberArg(args, "south")],
+          [numberArg(args, "east"), numberArg(args, "north")],
+        ],
+        { padding: 48, maxZoom: 16 },
+      ));
+      return "Zoomed to bounds.";
+    },
+  };
+}
+
+/** 脚本执行命令的宿主面。 */
+export interface ScriptCommandsContext {
+  /** 代码执行权限开关（宿主实时读取）。 */
+  allowCodeExecution(): boolean;
+  /** 引擎展示名（报错文案用）。 */
+  engineDisplayName(): string;
+  /** 共享脚本执行器（引擎绑定由子类提供）。 */
+  runEngineScript(args: JsonObject): Promise<unknown>;
+}
+
+/** 脚本执行命令：任意 MapLibre JavaScript 片段（受权限开关门控）。 */
+export function scriptCommands(
+  ctx: ScriptCommandsContext,
+): Record<string, (args: JsonObject) => Promise<unknown>> {
+  return {
+    run_maplibre_script: async (args) => {
+      if (!ctx.allowCodeExecution()) {
+        throw new Error(`${ctx.engineDisplayName()} JavaScript execution is disabled.`);
+      }
+      // 分发到共享脚本执行器；引擎绑定由子类提供。
+      return ctx.runEngineScript(args);
     },
   };
 }
