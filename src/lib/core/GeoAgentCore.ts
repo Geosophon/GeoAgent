@@ -32,6 +32,7 @@ import type {
 } from './types';
 import { ENGINE_LABELS, generateEntryId, markdownHeading } from './entry-support';
 import { ModelListService, type ModelListContext } from './provider/model-list';
+import { ConversationStreamRenderer } from './conversation/stream-renderer';
 import { BROWSER_MAP_SYSTEM_PROMPT, codeExecutionPrompt, engineCapabilityPrompt } from './prompts';
 import { BASE_PROVIDER_CONFIGS, DEFAULT_PROVIDER, defaultModelFor } from './provider/provider-configs';
 import { localGet, localRemove, localSet, storageGet, storageRemove, storageSet } from './storage/web-storage-helpers';
@@ -126,21 +127,13 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
   private previousAgentForMigration: Agent | null = null;
   /** 创建当前 agent 时的配置签名，用于判断缓存实例是否仍然有效。 */
   private agentSignature = '';
-  /** 流式输出进行中的 assistant 条目 id；null 表示本轮流式输出尚未开始。 */
-  private streamingEntryId: string | null = null;
-  /** 本轮流式输出累计的 assistant 文本。 */
-  private streamingAssistantText = '';
-  /**
-   * 相邻工具调用的合并行条目 id；null 表示当前没有未定稿的合并组。
-   * 运行中该行展示「正在执行工具（第 N 步）」，定稿后展开为逐条详情。
-   */
-  private toolRunEntryId: string | null = null;
-  /** 当前合并组内已执行的工具名序列（按调用顺序）。 */
-  private toolRunCalls: Array<{
-    id?: string; name: string; startedAt: number; elapsedMs?: number;
-    status: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
-    error?: string;
-  }> = [];
+  /** 会话流式渲染器：流式 assistant 条目、工具合并行与明细展开的委托对象。 */
+  private readonly stream = new ConversationStreamRenderer({
+    appendEntry: (role, content, markdown) => this.appendEntry(role, content, markdown),
+    updateEntry: (id, content) => this.updateEntry(id, content),
+    translate: (key, params) => this.translate(key, params),
+    isCancelRequested: () => this.cancelRequested,
+  });
   /** 会话条目列表（核心持有；UI 层经事件镜像，core 不依赖 UI）。 */
   private entries: GeoAgentConversationEntry[] = [];
   /** 已发送 prompt 的历史（ArrowUp/ArrowDown 导航用）。 */
@@ -307,10 +300,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     this.cancelRequested = false;
     this.finalizeToolRun('cancelled');
     this.state.busy = false;
-    this.streamingEntryId = null;
-    this.streamingAssistantText = '';
-    this.toolRunEntryId = null;
-    this.toolRunCalls = [];
+    this.stream.resetRun();
     this.invalidateAgent();
     this.tools?.destroy();
     this.tools = undefined;
@@ -1052,8 +1042,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       return;
     }
     this.entries = [];
-    this.streamingEntryId = null;
-    this.streamingAssistantText = '';
+    this.stream.resetRun();
     // agent 的消息历史与会话展示是两份状态，清空展示后同样要重建 agent，
     // 避免模型继续引用已被清空的历史。
     this.invalidateAgent();
@@ -1330,139 +1319,16 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
 
   // ------------------------------------------------------------- 运行 prompt
 
-  /** 把流式文本增量累加进同一条 assistant 条目；首个增量时才创建该条目。 */
-  private appendAssistantDelta(text: string): void {
-    if (!text) {
-      return;
-    }
-    // 流式文本夹在工具调用之间说明代理在讲话：先定稿当前工具合并组，
-    // 之后到来的工具调用会另起新组（保持“相邻调用合并”语义）。
-    this.finalizeToolRun();
-    // 本轮尚无流式条目时先创建一个空的 markdown assistant 条目占位。
-    if (!this.streamingEntryId) {
-      const entry = this.appendEntry('assistant', '', true);
-      this.streamingEntryId = entry.id;
-    }
-    this.streamingAssistantText += text;
-    // 每个增量都触发一次 update，UI 侧形成打字机效果。
-    this.updateEntry(this.streamingEntryId, this.streamingAssistantText);
-  }
-
-  /**
-   * 处理单条 agent 流事件：文本增量写入流式条目、工具调用前追加 tool 日志、
-   * 结果事件返回最终答案文本；其余事件返回 undefined。
-   */
+  /** 把流式文本增量累
+  /** 委托给流式渲染器：处理单条 agent 流事件（兼容既有测试的内部调用点）。 */
   private handleAgentStreamEvent(event: AgentStreamEvent): string | undefined {
-    if (event.type === 'modelStreamUpdateEvent') {
-      const modelEvent = event.event;
-      // 只关心文本增量（textDelta）；其他内容块类型（如工具参数）不进会话。
-      if (
-        modelEvent.type === 'modelContentBlockDeltaEvent' &&
-        modelEvent.delta.type === 'textDelta'
-      ) {
-        this.appendAssistantDelta(modelEvent.delta.text);
-      }
-      return undefined;
-    }
-
-    if (event.type === 'beforeToolCallEvent') {
-      // 相邻的工具调用合并进同一行：运行中只显示「正在执行工具（第 N 步）」，
-      // 不逐个刷日志；整轮结束后再由 finalizeToolRun 展开逐条详情。
-      // 同时封存当前流式文本条目：模型“边说边做”时，说话与工具调用按时序
-      // 交错成多段，避免后续文本继续写入工具调用之前的那段，造成“答案在
-      // 上、工具在下”的错位观感。
-      this.streamingEntryId = null;
-      this.streamingAssistantText = '';
-      const name = event.toolUse.name;
-      if (!this.toolRunEntryId) {
-        const entry = this.appendEntry(
-          'tool',
-          this.translate('logRunningToolsGroup', { tool: name, step: 1 }),
-        );
-        this.toolRunEntryId = entry.id;
-        this.toolRunCalls = [];
-      } else {
-        this.updateEntry(
-          this.toolRunEntryId,
-          this.translate('logRunningToolsGroup', {
-            tool: name,
-            step: this.toolRunCalls.length + 1,
-          }),
-        );
-      }
-      this.toolRunCalls.push({ id: event.toolUse.toolUseId, name, startedAt: Date.now(), status: 'running' });
-      return undefined;
-    }
-
-    if (event.type === 'afterToolCallEvent') {
-      const call = [...this.toolRunCalls].reverse().find((item) =>
-        item.status === 'running' && (event.toolUse.toolUseId ? item.id === event.toolUse.toolUseId : item.name === event.toolUse.name),
-      );
-      if (!call) return undefined;
-      let structuredError: string | undefined;
-      for (const block of event.result?.content ?? []) {
-        let value: unknown = block.type === 'jsonBlock' ? block.json : undefined;
-        if (block.type === 'textBlock') {
-          try { value = JSON.parse(block.text); } catch { /* ordinary text result */ }
-        }
-        if (value && typeof value === 'object' && (value as { success?: boolean }).success === false) {
-          structuredError = String((value as { error?: unknown }).error ?? 'Tool reported success: false');
-        }
-      }
-      const failed = !!event.error || event.result?.status === 'error' || !!structuredError;
-      call.status = event.error?.name === 'AbortError' || this.cancelRequested ? 'cancelled' : failed ? 'failed' : event.result ? 'succeeded' : 'unknown';
-      call.elapsedMs = Math.max(0, Date.now() - call.startedAt);
-      if (failed) {
-        const text = event.result?.content?.filter((block) => block.type === 'textBlock').map((block) => block.text).join(' ');
-        call.error = (event.error?.message || event.result?.error?.message || structuredError || text || '').slice(0, 300);
-      }
-      this.renderToolRun();
-      return undefined;
-    }
-
-    if (event.type === 'agentResultEvent') {
-      // 最终答案到来时本轮工具已全部执行完，先把合并行展开成详情。
-      this.finalizeToolRun();
-      return event.result.toString();
-    }
-
-    return undefined;
+    return this.stream.handleAgentStreamEvent(event);
   }
 
-  /**
-   * 按实际结果渲染工具调用明细：状态、耗时和错误摘要。
-   * 缺少结果事件时保留“结果未知”，不能推断成功。
-   */
-  private renderToolRun(): void {
-    if (!this.toolRunEntryId) return;
-    const statusKeys = {
-      running: 'logToolRunning', succeeded: 'logToolSucceeded', failed: 'logToolFailed',
-      cancelled: 'logToolCancelled', unknown: 'logToolUnknown',
-    } as const;
-    const lines = [
-      this.translate('logToolsEnded', { count: this.toolRunCalls.length }),
-      ...this.toolRunCalls.map((call, index) => {
-        const detail = this.translate(statusKeys[call.status]);
-        const elapsed = call.elapsedMs === undefined ? '' : ` (${call.elapsedMs} ms)`;
-        return `${index + 1}. ${call.name} — ${detail}${elapsed}${call.error ? `: ${call.error}` : ''}`;
-      }),
-    ];
-    this.updateEntry(this.toolRunEntryId, lines.join('\n'));
-  }
-
+  /** 委托给流式渲染器：定稿当前工具合并组（兼容既有测试的内部调用点）。 */
   private finalizeToolRun(pendingStatus: 'cancelled' | 'failed' | 'unknown' = 'unknown'): void {
-    if (!this.toolRunEntryId) return;
-    for (const call of this.toolRunCalls) {
-      if (call.status === 'running') {
-        call.status = pendingStatus;
-        call.elapsedMs = Math.max(0, Date.now() - call.startedAt);
-      }
-    }
-    this.renderToolRun();
-    this.toolRunEntryId = null;
-    this.toolRunCalls = [];
+    this.stream.finalizeToolRun(pendingStatus);
   }
-
   /**
    * 运行一条 prompt。文本此时已由 UI 层读取并清空；核心负责记录历史、
    * 把答案流式写入单条 assistant 条目，并掌管 busy/cancel 生命周期。
@@ -1475,10 +1341,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     }
     this.rememberPrompt(trimmed);
     this.appendEntry('user', trimmed);
-    this.streamingEntryId = null;
-    this.streamingAssistantText = '';
-    this.toolRunEntryId = null;
-    this.toolRunCalls = [];
+    this.stream.resetRun();
     this.state.busy = true;
     this.cancelRequested = false;
     // 每次运行一个独立的 AbortController；挂在 core 上供 cancelActiveRun 使用。
@@ -1504,9 +1367,9 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       if (this.activeAbortController !== abortController) return;
       const answer = abortController.signal.aborted
         ? this.translate('answerCancelled')
-        : finalAnswer || this.streamingAssistantText || this.translate('answerDone');
-      if (this.streamingEntryId) {
-        this.updateEntry(this.streamingEntryId, answer);
+        : finalAnswer || this.stream.streamingAssistantText || this.translate('answerDone');
+      if (this.stream.streamingEntryId) {
+        this.updateEntry(this.stream.streamingEntryId, answer);
       } else {
         this.appendEntry('assistant', answer, true);
       }
@@ -1524,8 +1387,8 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
         // 取消导致的异常不算错误：与成功路径一致，在已有流式条目上落定
         // 取消答复，而不是另起一条（否则已吐字的会话会出现"半截回答 +
         // 已取消"两条并存）。
-        if (this.streamingEntryId) {
-          this.updateEntry(this.streamingEntryId, this.translate('answerCancelled'));
+        if (this.stream.streamingEntryId) {
+          this.updateEntry(this.stream.streamingEntryId, this.translate('answerCancelled'));
         } else {
           this.appendEntry('assistant', this.translate('answerCancelled'), true);
         }
@@ -1543,8 +1406,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
         this.state.busy = false;
         this.activeAbortController = null;
         this.cancelRequested = false;
-        this.streamingEntryId = null;
-        this.streamingAssistantText = '';
+        this.stream.resetRun();
         this.emit('statechange');
       }
     }
