@@ -24,8 +24,8 @@ RUN pnpm run build && pnpm run build:examples
 # Production stage
 FROM nginx:alpine
 
-# Copy built examples to nginx (served under /web-geoagent/ to match Vite base path)
-COPY --from=builder /app/dist-examples /usr/share/nginx/html/web-geoagent
+# Copy built examples to nginx (served under /GeoAgent/ to match Vite base path)
+COPY --from=builder /app/dist-examples /usr/share/nginx/html/GeoAgent
 
 # Copy custom nginx config
 RUN echo 'server { \
@@ -34,12 +34,12 @@ RUN echo 'server { \
     root /usr/share/nginx/html; \
     index index.html; \
     \
-    location /web-geoagent/ { \
-        try_files $uri $uri/ /web-geoagent/index.html; \
+    location /GeoAgent/ { \
+        try_files $uri $uri/ /GeoAgent/index.html; \
     } \
     \
     location = / { \
-        return 302 /web-geoagent/; \
+        return 302 /GeoAgent/; \
     } \
 }' > /etc/nginx/conf.d/default.conf
 
@@ -49,13 +49,13 @@ EXPOSE 80
 RUN printf '#!/bin/sh\n\
 echo ""\n\
 echo "======================================================"\n\
-echo "  web-geoagent Examples"\n\
+echo "  GeoAgent Examples"\n\
 echo "======================================================"\n\
 echo ""\n\
 echo "  Server running on port 80"\n\
 echo ""\n\
 echo "  If you ran: docker run -p 8080:80 ..."\n\
-echo "  Open: http://localhost:8080/web-geoagent/"\n\
+echo "  Open: http://localhost:8080/GeoAgent/"\n\
 echo ""\n\
 echo "======================================================"\n\
 echo ""\n\

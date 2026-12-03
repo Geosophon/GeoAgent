@@ -54,7 +54,7 @@ export default defineConfig(({ mode }) => ({
           'maplibre-gl': 'maplibregl',
         },
         assetFileNames: (assetInfo) => {
-          if (assetInfo.name === 'style.css') return 'web-geoagent.css';
+          if (assetInfo.name === 'style.css') return 'geoagent.css';
           return assetInfo.name || '';
         },
       },

@@ -85,7 +85,7 @@ describe('GeoAgentCore configuration state', () => {
     // base URL (the model id defaults to empty for openai-compatible).
     expect(core.isConfigured()).toBe(false);
     expect(
-      sessionStorage.getItem('web-geoagent.openai-compatible.api_key'),
+      sessionStorage.getItem('GeoAgent.openai-compatible.api_key'),
     ).toBe('sk-half-typed');
     core.setBaseUrl('https://llm.example.com/v1');
     core.setModelId('local-model');
@@ -106,7 +106,7 @@ describe('GeoAgentCore configuration state', () => {
     core.setBaseUrl('https://llm.example.com/v1');
     expect(core.isConfigured()).toBe(true);
     expect(
-      sessionStorage.getItem('web-geoagent.baseUrl.openai-compatible'),
+      sessionStorage.getItem('GeoAgent.baseUrl.openai-compatible'),
     ).toBe('https://llm.example.com/v1');
     core.dispose();
   });
@@ -143,14 +143,14 @@ describe('GeoAgentCore configuration state', () => {
     mapContext.cleanup();
 
     // Stored values win over the deployment defaults.
-    sessionStorage.setItem('web-geoagent.stored.openai-compatible.api_key', 'stored-key');
+    sessionStorage.setItem('GeoAgent.stored.openai-compatible.api_key', 'stored-key');
     sessionStorage.setItem(
-      'web-geoagent.stored.baseUrl.openai-compatible',
+      'GeoAgent.stored.baseUrl.openai-compatible',
       'https://stored.example.com/v1',
     );
-    sessionStorage.setItem('web-geoagent.stored.model.openai-compatible', 'stored-model');
+    sessionStorage.setItem('GeoAgent.stored.model.openai-compatible', 'stored-model');
     const storedCore = new GeoAgentCore({
-      storagePrefix: 'web-geoagent.stored',
+      storagePrefix: 'GeoAgent.stored',
       defaultProvider: 'openai-compatible',
       defaultApiKey: 'env-key',
       defaultBaseUrl: 'https://env.example.com/v1',
@@ -310,7 +310,7 @@ describe('GeoAgentCore conversation', () => {
 
   it('exports the conversation as markdown with capitalized roles', () => {
     sessionStorage.setItem(
-      'web-geoagent.baseUrl.anthropic-compatible',
+      'GeoAgent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     const core = new GeoAgentCore({
@@ -328,7 +328,7 @@ describe('GeoAgentCore conversation', () => {
 
   it('names the actual map engine in the ready entry', () => {
     sessionStorage.setItem(
-      'web-geoagent.baseUrl.anthropic-compatible',
+      'GeoAgent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     // A minimal Leaflet-flavored map: the shim constructor walks the existing
@@ -489,7 +489,7 @@ describe('audit provider and lifecycle regressions', () => {
     expect(core.getCommittedApiKey()).toBe('key-b');
     expect(core.getState()).toMatchObject({ modelId: 'custom', baseUrl: 'https://b.example' });
     expect(observed).toEqual(['key-b']);
-    expect(sessionStorage.getItem('web-geoagent.provider')).toBe('anthropic-compatible');
+    expect(sessionStorage.getItem('GeoAgent.provider')).toBe('anthropic-compatible');
     core.dispose();
   });
 

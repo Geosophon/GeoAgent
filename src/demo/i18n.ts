@@ -32,7 +32,7 @@ export const HOMEPAGE_I18N: Record<
 > = {
   // 英文文案（作为类型推断与其他语言的基准键集）
   en: {
-    title: 'web-geoagent Examples',
+    title: 'GeoAgent Examples',
     subtitle:
       'A browser-only GeoAgent for web maps — MapLibre, Leaflet, OpenLayers, and the ArcGIS Maps SDK (MapView & SceneView).',
     basicTitle: 'MapLibre GL Example',
@@ -56,7 +56,7 @@ export const HOMEPAGE_I18N: Record<
   },
   // 简体中文文案
   'zh-CN': {
-    title: 'web-geoagent 示例',
+    title: 'GeoAgent 示例',
     subtitle:
       '一个纯浏览器端运行的 Web 地图 GeoAgent——支持 MapLibre、Leaflet、OpenLayers 与 ArcGIS Maps SDK（MapView 与 SceneView）。',
     basicTitle: 'MapLibre GL 示例',
@@ -77,7 +77,7 @@ export const HOMEPAGE_I18N: Record<
   },
   // 繁体中文文案
   'zh-TW': {
-    title: 'web-geoagent 範例',
+    title: 'GeoAgent 範例',
     subtitle:
       '一個純瀏覽器端執行的 Web 地圖 GeoAgent——支援 MapLibre、Leaflet、OpenLayers 與 ArcGIS Maps SDK（MapView 與 SceneView）。',
     basicTitle: 'MapLibre GL 範例',

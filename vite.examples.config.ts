@@ -10,7 +10,7 @@ export default defineConfig({
   // Expose LLM_* deployment defaults to the demo alongside VITE_* vars.
   envPrefix: ['VITE_', 'LLM_'],
   plugins: [react(), tailwindcss()],
-  base: '/web-geoagent/',
+  base: '/GeoAgent/',
   build: {
     outDir: 'dist-examples',
     rollupOptions: {

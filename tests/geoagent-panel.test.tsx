@@ -143,8 +143,8 @@ describe('GeoAgentPanel configuration flow', () => {
   it('commits the API key on Enter and unlocks the prompt', async () => {
     // The compatible provider also needs a base URL and a model id; seed them
     // so committing the key completes the configuration.
-    sessionStorage.setItem('web-geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
-    sessionStorage.setItem('web-geoagent.model.openai-compatible', 'local-model');
+    sessionStorage.setItem('GeoAgent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
+    sessionStorage.setItem('GeoAgent.model.openai-compatible', 'local-model');
     const { map, cleanup } = createMockMap();
     render(<GeoAgentPanel map={map} collapsed={false} />);
 
@@ -160,15 +160,15 @@ describe('GeoAgentPanel configuration flow', () => {
       expect(screen.getByTestId('geoagent-status').textContent).toBe('Ready');
     });
     expect(
-      sessionStorage.getItem('web-geoagent.openai-compatible.api_key'),
+      sessionStorage.getItem('GeoAgent.openai-compatible.api_key'),
     ).toBe('sk-panel-test');
     expect(prompt.disabled).toBe(false);
     cleanup();
   });
 
   it('keeps the prompt enabled while running and refocuses it after the run', async () => {
-    sessionStorage.setItem('web-geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
-    sessionStorage.setItem('web-geoagent.model.openai-compatible', 'local-model');
+    sessionStorage.setItem('GeoAgent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
+    sessionStorage.setItem('GeoAgent.model.openai-compatible', 'local-model');
     const { map, cleanup } = createMockMap();
     render(<GeoAgentPanel map={map} collapsed={false} />);
 
@@ -235,7 +235,7 @@ describe('GeoAgentPanel conversation flow', () => {
 
   it('sends a prompt and renders the streamed assistant answer', async () => {
     sessionStorage.setItem(
-      'web-geoagent.baseUrl.anthropic-compatible',
+      'GeoAgent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     const { map, cleanup } = createMockMap();
@@ -274,7 +274,7 @@ describe('GeoAgentPanel conversation flow', () => {
       value: { writeText },
     });
     sessionStorage.setItem(
-      'web-geoagent.baseUrl.anthropic-compatible',
+      'GeoAgent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     const { map, cleanup } = createMockMap();
@@ -338,7 +338,7 @@ describe('GeoAgentPanel conversation flow', () => {
     cleanup();
     core.commitApiKey('sk-later');
     expect(
-      sessionStorage.getItem('web-geoagent.openai-compatible.api_key'),
+      sessionStorage.getItem('GeoAgent.openai-compatible.api_key'),
     ).toBe('sk-later');
     core.dispose();
   });

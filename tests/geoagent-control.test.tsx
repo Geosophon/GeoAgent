@@ -716,7 +716,7 @@ describe("GeoAgentControl", () => {
 
     expect(control.getState().baseUrl).toBe("https://gateway.example.com");
     expect(
-      sessionStorage.getItem("web-geoagent.baseUrl.anthropic-compatible"),
+      sessionStorage.getItem("GeoAgent.baseUrl.anthropic-compatible"),
     ).toBe("https://gateway.example.com");
 
     providerSelect!.value = "openai-compatible";
@@ -866,8 +866,8 @@ describe("GeoAgentControl", () => {
 
   it("keeps the prompt usable while running and refocuses it after the run", async () => {
     sessionStorage.clear();
-    sessionStorage.setItem("web-geoagent.baseUrl.openai-compatible", "https://llm.example.com/v1");
-    sessionStorage.setItem("web-geoagent.model.openai-compatible", "local-model");
+    sessionStorage.setItem("GeoAgent.baseUrl.openai-compatible", "https://llm.example.com/v1");
+    sessionStorage.setItem("GeoAgent.model.openai-compatible", "local-model");
     const map = new MockMap();
     const control = new GeoAgentControl({
       apiKeys: { "openai-compatible": "sk-test" },

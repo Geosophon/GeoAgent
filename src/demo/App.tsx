@@ -108,7 +108,7 @@ export function App() {
         <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
             <h1 className="text-4xl leading-tight font-semibold tracking-tight">
-              web-geoagent
+              GeoAgent
             </h1>
             <p className="mt-2.5 text-lg text-muted-foreground">{t.subtitle}</p>
           </div>
@@ -164,7 +164,7 @@ export function App() {
           <span>·</span>
           <Button asChild variant="link" className="h-auto p-0 font-semibold">
             <a
-              href="https://www.npmjs.com/package/web-geoagent"
+              href="https://www.npmjs.com/package/GeoAgent"
               target="_blank"
               rel="noreferrer"
             >

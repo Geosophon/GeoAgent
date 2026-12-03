@@ -1,5 +1,5 @@
 {
-  "name": "web-geoagent",
+  "name": "GeoAgent",
   "version": "0.6.1",
   "description": "A browser-only GeoAgent control for web maps (MapLibre GL JS, Leaflet, OpenLayers) with Strands agent tools",
   "type": "module",
@@ -28,7 +28,7 @@
         "default": "./dist/react.cjs"
       }
     },
-    "./style.css": "./dist/web-geoagent.css"
+    "./style.css": "./dist/geoagent.css"
   },
   "files": [
     "dist",
