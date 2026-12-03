@@ -8,6 +8,7 @@ import {
   Agent,
   type AgentStreamEvent,
   type Model,
+  type Snapshot,
   type Tool,
 } from '@strands-agents/sdk';
 import { t, type GeoAgentMessageKey } from '../i18n';
@@ -16,6 +17,7 @@ import { withDeepSeekReasoningPassback } from './llm/deepseek-reasoning-fetch';
 import { resolveMapContainer } from './map-container';
 import { validateMapBinding, type GeoAgentMapFor, type GeoAgentMapKind, type GeoAgentOptionsFor } from './map-binding';
 import { DEFAULT_BASEMAPS, type GeoAgentTools } from './tools/geoagent-tools';
+import { BrowserSessionStorage } from './session/browser-session-storage';
 import { createGeoAgentTools } from './tools/tools-factory';
 import type {
   GeoAgentConversationChange,
@@ -353,6 +355,10 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
   private tools?: GeoAgentTools;
   /** 缓存的 Strands Agent 实例；配置变化后失效为 null，下次运行时重建。 */
   private agent: Agent | null = null;
+  /** agent 会话快照的浏览器存储；persistAgentSession 开启时惰性创建。 */
+  private sessionStore: BrowserSessionStorage | null = null;
+  /** 配置变化重建 agent 前，暂存旧实例供对话迁移。 */
+  private previousAgentForMigration: Agent | null = null;
   /** 创建当前 agent 时的配置签名，用于判断缓存实例是否仍然有效。 */
   private agentSignature = '';
   /** 流式输出进行中的 assistant 条目 id；null 表示本轮流式输出尚未开始。 */
@@ -441,6 +447,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       defaultProvider: options.defaultProvider ?? DEFAULT_PROVIDER,
       storagePrefix: options.storagePrefix ?? DEFAULT_STORAGE_PREFIX,
       persistConversation: options.persistConversation ?? false,
+      persistAgentSession: options.persistAgentSession ?? false,
       // 部署级兜底值（如宿主应用从 .env 注入）。
       defaultApiKey: options.defaultApiKey ?? '',
       defaultBaseUrl: options.defaultBaseUrl ?? '',
@@ -1608,6 +1615,8 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     if (this.agent && this.agentSignature === signature) {
       return this.agent;
     }
+    // 即将重建：暂存旧 agent，供会话迁移（只取 messages/state）。
+    this.previousAgentForMigration = this.agent;
 
     // 解析引擎类型；ArcGIS 还需 viewKind 以区分 MapView/SceneView 的能力段落。
     const engineKind = this.options.mapEngine?.kind;
@@ -1634,8 +1643,68 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       printer: false,
       toolExecutor: 'sequential',
     });
+
+    // 会话记忆恢复：重建时从上一个 agent 迁移对话；首建时从 storage 读取
+    // 上次运行的快照。只迁移 messages/state，不回灌旧的 systemPrompt 与
+    // modelState——新 agent 的 prompt 与模型配置必须以当前配置为准。
+    const store = this.agentSessionStore();
+    if (store) {
+      if (this.previousAgentForMigration) {
+        try {
+          const migrated = this.previousAgentForMigration.takeSnapshot({ include: ['messages', 'state'] });
+          this.agent!.loadSnapshot(migrated);
+        } catch {
+          // 迁移失败不阻塞新 agent；对话从头开始。
+        }
+        this.previousAgentForMigration = null;
+      } else {
+        await this.restoreAgentSession(this.agent!, store);
+      }
+    }
     this.agentSignature = signature;
-    return this.agent;
+    return this.agent!;
+  }
+
+  /** 返回 agent 会话快照的存储；未开启持久化时返回 null。 */
+  private agentSessionStore(): BrowserSessionStorage | null {
+    if (!this.options.persistAgentSession) return null;
+    if (!this.sessionStore) {
+      this.sessionStore = new BrowserSessionStorage(
+        globalThis.sessionStorage ?? null,
+        this.options.storagePrefix + '.agent-session',
+      );
+    }
+    return this.sessionStore;
+  }
+
+  /** 快照在存储里的相对键。 */
+  private static readonly AGENT_SNAPSHOT_KEY = 'snapshot_latest';
+
+  /** 从 storage 读取上次运行的快照并恢复进 agent；读取失败静默跳过。 */
+  private async restoreAgentSession(agent: Agent, store: BrowserSessionStorage): Promise<void> {
+    try {
+      const raw = await store.read(GeoAgentCore.AGENT_SNAPSHOT_KEY);
+      if (!raw) return;
+      const snapshot = JSON.parse(new TextDecoder().decode(raw)) as Snapshot;
+      agent.loadSnapshot(snapshot);
+    } catch {
+      // 快照损坏或版本不兼容：忽略，对话从头开始。
+    }
+  }
+
+  /** 每轮 invocation 成功结束后，把当前对话写回 storage。 */
+  private async saveAgentSession(agent: Agent): Promise<void> {
+    const store = this.agentSessionStore();
+    if (!store) return;
+    try {
+      const snapshot = agent.takeSnapshot({ include: ['messages', 'state'] });
+      await store.write(
+        GeoAgentCore.AGENT_SNAPSHOT_KEY,
+        new TextEncoder().encode(JSON.stringify(snapshot)),
+      );
+    } catch {
+      // 保存失败不影响本轮回答的展示。
+    }
   }
 
   /** 解析宿主的 customTools 选项：支持数组或返回数组的工厂函数。 */
@@ -1832,6 +1901,8 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       if (abortController.signal.aborted) {
         this.setTransientStatus(this.translate('statusCancelled'), 'connected');
       } else {
+        // 成功收尾：先把对话快照写回 storage，再进入空闲状态。
+        await this.saveAgentSession(activeAgent);
         this.applyIdleStatus(true);
       }
     } catch (error) {

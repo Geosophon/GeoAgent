@@ -138,6 +138,16 @@ export interface GeoAgentControlOptions {
   persistConversation?: boolean;
 
   /**
+   * 是否启用 Strands SDK 的会话记忆：agent 对话消息（messages/state）经
+   * SDK 的 takeSnapshot/loadSnapshot 快照机制持久化到 sessionStorage，
+   * 页面刷新后自动恢复对话上下文，配置变化重建 agent 时也保留对话。
+   * 仅持久化模型侧对话状态，不含 UI 展示条目（展示条目由
+   * persistConversation 负责）与 API key 等敏感配置。默认关闭。
+   * @default false
+   */
+  persistAgentSession?: boolean;
+
+  /**
    * 宿主应用传入的初始 API key。已保存的 sessionStorage 值优先；
    * 除非用户编辑 API key 输入框，这些值不会写入 storage。
    */

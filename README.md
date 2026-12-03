@@ -32,6 +32,7 @@ core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / S
 - Built-in buffer analysis (`buffer_layer`): buffer a user-added GeoJSON layer by a radius and get the result layer plus its area, on every map engine (@turf/buffer loaded lazily)
 - Multi-step task plans: the agent can create a step-by-step plan (`create_plan`) and update each step's status (`update_plan_step`); the panel renders live progress
 - Optional conversation persistence (`persistConversation`): chat entries survive page reloads via localStorage (no credentials are stored)
+- Optional agent session memory (`persistAgentSession`): the Strands agent's messages/state are persisted through the SDK snapshot mechanism (`takeSnapshot`/`loadSnapshot`) into sessionStorage, so the model's conversation context survives page reloads and agent rebuilds on config changes
 - "Load models" button fetches the model list from the configured OpenAI/Anthropic-compatible endpoint (`/models` or `/v1/models`), with a dropdown in the React panel and combobox suggestions in the vanilla control
 - Headless `GeoAgentCore`, a shadcn/ui-styled React `GeoAgentPanel`, plus the classic React wrapper and state hook
 - Engine-specific tool classes: a shared `GeoAgentTools` base with `MapLibreAgentTools`, `LeafletAgentTools`, `OpenLayersAgentTools`, and `ArcGISTools` subclasses — each exposes only the Strands tools its engine can actually run, and `createGeoAgentTools` picks the right subclass from `mapEngine`
@@ -249,6 +250,7 @@ provides a language dropdown that persists the choice in `localStorage`
 | `defaultModel`                 | `string \| Partial<Record<GeoAgentProviderId, string>>`        | provider default      |
 | `storagePrefix`                | `string`  
 | `persistConversation`          | `boolean`                                                      | `false`             |                                                     | `'web-geoagent'` |
+| `persistAgentSession`          | `boolean`                                                      | `false`             |                                                     | `'web-geoagent'` |
 | `apiKeys`                      | `Partial<Record<GeoAgentProviderId, string>>`                  | `undefined`           |
 | `allowCodeExecutionDefault`    | `boolean`                                                      | `true`                |
 | `allowDestructiveToolsDefault` | `boolean`                                                      | `true`                |
