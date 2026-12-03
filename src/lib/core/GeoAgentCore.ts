@@ -12,7 +12,6 @@ import {
   type Tool,
 } from '@strands-agents/sdk';
 import { t, type GeoAgentMessageKey } from '../i18n';
-import { fetchBoundedText } from '../utils/request';
 import { withDeepSeekReasoningPassback } from './llm/deepseek-reasoning-fetch';
 import { resolveMapContainer } from './map-container';
 import { validateMapBinding, type GeoAgentMapFor, type GeoAgentMapKind, type GeoAgentOptionsFor } from './map-binding';
@@ -32,6 +31,7 @@ import type {
   GeoAgentStatusState,
 } from './types';
 import { ENGINE_LABELS, generateEntryId, markdownHeading, syncEntryIdCounter } from './entry-support';
+import { ModelListService, type ModelListContext } from './provider/model-list';
 import { BROWSER_MAP_SYSTEM_PROMPT, codeExecutionPrompt, engineCapabilityPrompt } from './prompts';
 import { BASE_PROVIDER_CONFIGS, DEFAULT_PROVIDER, defaultModelFor } from './provider/provider-configs';
 import { localGet, localRemove, localSet, storageGet, storageRemove, storageSet } from './storage/web-storage-helpers';
@@ -761,93 +761,36 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     return true;
   }
 
-  private modelsConfigSignature = '';
-  private modelsConfigVersion = 0;
-  private modelRequests = new Set<AbortController>();
+  /** 模型列表服务：配置代际、请求中止与端点拉取都委托给它。 */
+  private readonly modelList = new ModelListService();
+
+  /** 构造模型列表服务的运行时上下文（读取当前 provider 状态）。 */
+  private modelListContext(): ModelListContext {
+    return {
+      getProviderId: () => this.state.providerId,
+      getApiKey: () => this.committedApiKey,
+      getRawBaseUrl: () => this.state.baseUrl,
+      normalizeBaseUrl: (url) => this.normalizeBaseUrl(url),
+      translate: (key, params) => this.translate(key, params),
+    };
+  }
 
   /** Opaque configuration generation; credentials are never exposed in the token. */
   getModelsConfigVersion(): number {
-    const signature = JSON.stringify([
-      this.state.providerId, this.normalizeBaseUrl(this.state.baseUrl), this.committedApiKey.trim(),
-    ]);
-    if (signature !== this.modelsConfigSignature) {
-      this.modelsConfigSignature = signature;
-      this.invalidateModelRequests();
-    }
-    return this.modelsConfigVersion;
+    return this.modelList.configVersion(this.modelListContext());
   }
 
   private invalidateModelRequests(): void {
-    this.modelsConfigVersion++;
-    for (const controller of this.modelRequests) controller.abort();
-    this.modelRequests.clear();
+    this.modelList.invalidate();
   }
 
   /**
-   * 从当前 provider 的兼容端点拉取可用模型 ID 列表。
-   * OpenAI 兼容端点走 `GET {base}/models`（Bearer 鉴权）；
-   * Anthropic 兼容端点走 `GET {base}/v1/models`（x-api-key 鉴权）。
-   * 请求带 15 秒超时与 2 MiB 响应上限；缺少 key 或 base URL、请求失败或
-   * 响应不符合约定结构时，抛出本地化错误信息供面板直接展示。
+   * 从当前 provider 的兼容端点拉取可用模型 ID 列表（委托给模型列表服务）。
+   * 详见 {@link ModelListService.fetch}。
    */
   async fetchAvailableModels(signal?: AbortSignal): Promise<string[]> {
-    const version = this.getModelsConfigVersion();
-    const controller = new AbortController();
-    const onAbort = () => controller.abort(signal?.reason);
-    signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal?.aborted) onAbort();
-    this.modelRequests.add(controller);
-    try {
-      controller.signal.throwIfAborted();
-      const providerId = this.state.providerId;
-      const apiKey = this.committedApiKey.trim();
-      const baseUrl = this.normalizeBaseUrl(this.state.baseUrl);
-      if (!apiKey || !baseUrl) {
-        throw new Error(this.translate('noteModelsNeedConfig'));
-      }
-      const url =
-        providerId === 'anthropic-compatible'
-          ? `${baseUrl}/v1/models`
-          : `${baseUrl}/models`;
-      const headers: Record<string, string> =
-        providerId === 'anthropic-compatible'
-          ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-          : { Authorization: `Bearer ${apiKey}` };
-      let parsed: unknown;
-      try {
-        const text = await fetchBoundedText(url, {
-          headers,
-          signal: controller.signal,
-          timeoutMs: 15_000,
-          maxBytes: 2 * 1024 * 1024,
-          label: 'model list',
-        });
-        parsed = JSON.parse(text);
-      } catch (error) {
-        controller.signal.throwIfAborted();
-        throw new Error(
-          this.translate('noteModelsLoadFailed', {
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-      }
-      if (version !== this.getModelsConfigVersion()) controller.abort();
-      controller.signal.throwIfAborted();
-      const rows = (parsed as { data?: unknown })?.data;
-      if (!Array.isArray(rows)) {
-        throw new Error(this.translate('noteModelsEmpty'));
-      }
-      const ids = rows
-        .map((row) => (row && typeof row === 'object' ? (row as { id?: unknown }).id : undefined))
-        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
-        .map((id) => id.trim());
-      return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-      this.modelRequests.delete(controller);
-    }
+    return this.modelList.fetch(this.modelListContext(), signal);
   }
-
 
   // --------------------------------------------------------- 配置完备性
 
