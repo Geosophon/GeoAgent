@@ -121,7 +121,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
-    "@google/earthengine": "^1.7.25",
     "@radix-ui/react-checkbox": "^1.4.1",
     "@radix-ui/react-collapsible": "^1.2.1",
     "@radix-ui/react-label": "^2.1.17",

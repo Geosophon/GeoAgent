@@ -87,13 +87,6 @@ export {
   type ArcGISViewLike,
 } from './lib/core/engines/arcgis-engine';
 
-// Google Earth Engine 工具的配置项、图层记录与数据集描述类型（仅类型导出）。
-export type {
-  EarthEngineOptions,
-  EarthEngineLayerRecord,
-  GeeDataset,
-} from './lib/core/earth-engine/earth-engine';
-
 // 核心共享类型：控件选项、状态快照、会话条目、provider 配置与事件签名。
 export type {
   GeoAgentControlEvent,

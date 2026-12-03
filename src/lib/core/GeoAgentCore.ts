@@ -72,15 +72,13 @@ const BASE_PROVIDER_CONFIGS: Record<
 
 /**
  * 浏览器地图 agent 的内置 system prompt 基础段：约定工具工作流（底图/滤镜
- * 工具的选择、Earth Engine 工具优先）、经纬度顺序差异，以及回复风格。
+ * 工具的选择）、经纬度顺序差异，以及回复风格。
  */
 const BROWSER_MAP_SYSTEM_PROMPT = `You are an AI assistant embedded in a browser web app with direct access to a live web map through dedicated browser tools.
 
 Workflow guidance:
 - Use browser map tools for map navigation, layer inspection, marker creation, GeoJSON display, layer visibility, feature queries, and screenshots.
 - Use add_basemap for requests to add satellite imagery or another raster background, including Google satellite. Use change_basemap only when the user explicitly asks to replace the whole map style.
-- When the user asks for Google Earth Engine data, GEE catalog data, SRTM from GEE, Sentinel/Landsat/MODIS/GEE assets, NDVI, or Earth Engine statistics, use the dedicated Earth Engine tools first.
-- Do not silently replace a requested Earth Engine layer with unrelated public XYZ, terrain, or basemap tiles. If an Earth Engine tool fails, report the exact tool error and ask for the missing credential/project/asset detail.
 - Coordinates in user-facing prompts are latitude/longitude, but browser map internals use longitude/latitude. Use the tool parameter names exactly.
 - Do not ask the user to paste JavaScript or run Python for actions that the browser map tools can perform.
 - Call search_place whenever the user asks to search for a place or address, or a map operation needs coordinates for a named place or address that has not already been resolved. This includes Chinese addresses, navigation, and adding markers. It searches Tianditu first when configured, followed by the ArcGIS geocoder. Use the result for the requested operation and mention the source. For a search-only request, report candidates without changing the map. If the result source is "llm" (no geocoder matched), only use coordinates you are confident about and state that the location is approximate.
@@ -229,11 +227,6 @@ function localRemove(key: string): void {
   }
 }
 
-/** 返回第一个 trim 后非空的值；全部为空时返回空字符串。 */
-function firstValue(...values: Array<string | undefined | null>): string {
-  return values.find((value) => value?.trim())?.trim() ?? '';
-}
-
 /**
  * 解析某 provider 的默认模型。
  *
@@ -312,7 +305,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
   readonly mapEngineKind: K;
   /**
    * 归一化后的完整选项：缺省项已填默认值；仅 defaultModel、basemaps、
-   * earthEngine、apiKeys、panelHeight、customTools、customSystemPrompt、
+   * apiKeys、panelHeight、customTools、customSystemPrompt、
    * mapEngine 允许保持 undefined（工具层会自行兜底）。
    */
   readonly options: Required<
@@ -321,7 +314,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       | 'defaultModel'
       | 'basemaps'
       | 'geoJsonLimits'
-      | 'earthEngine'
       | 'apiKeys'
       | 'panelHeight'
       | 'customTools'
@@ -336,7 +328,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       | 'defaultModel'
       | 'basemaps'
       | 'geoJsonLimits'
-      | 'earthEngine'
       | 'apiKeys'
       | 'panelHeight'
       | 'customTools'
@@ -460,7 +451,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       apiKeys: options.apiKeys,
       basemaps: options.basemaps,
       geoJsonLimits: options.geoJsonLimits,
-      earthEngine: options.earthEngine,
       customTools: options.customTools,
       customSystemPrompt: options.customSystemPrompt,
       placeSearch: options.placeSearch,
@@ -514,7 +504,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
       geoJsonLimits: this.options.geoJsonLimits,
       allowCodeExecution: () => this.state.allowCodeExecution,
       allowDestructiveTools: () => this.state.allowDestructiveTools,
-      earthEngine: this.options.earthEngine,
       placeSearch: this.options.placeSearch,
       routePlan: this.options.routePlan,
       mapEngine: this.options.mapEngine,
@@ -868,10 +857,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     );
   }
 
-  /** Earth Engine 项目 ID 在 sessionStorage 中的键。 */
-  private earthEngineProjectIdStorageKey(): string {
-    return `${this.options.storagePrefix}.earthEngine.projectId`;
-  }
 
   /**
    * 从 sessionStorage 读取当前 provider 的持久化设置（模型、已提交 API key、
@@ -1090,69 +1075,6 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     }
   }
 
-  // ------------------------------------------------------------ Earth Engine
-
-  /**
-   * 合并 Earth Engine 设置（宿主 OAuth client id、用户 project id），持久化
-   * project id，并把合并后的 options 推给工具。在面板装配阶段（`attach`
-   * 创建工具之前）与后续编辑时都会调用。
-   */
-  setEarthEngineSettings(patch: { oauthClientId?: string; projectId?: string }): void {
-    // 宿主未启用 Earth Engine 时忽略任何设置。
-    if (!this.options.earthEngine) {
-      return;
-    }
-    const merged = { ...this.options.earthEngine };
-    if (patch.oauthClientId !== undefined) {
-      merged.oauthClientId = patch.oauthClientId.trim();
-    }
-    if (patch.projectId !== undefined) {
-      const projectId = patch.projectId.trim();
-      merged.projectId = projectId;
-      // project id 由用户填写，值得跨会话记住；清空则移除存储值。
-      if (projectId) {
-        storageSet(this.earthEngineProjectIdStorageKey(), projectId);
-      } else {
-        storageRemove(this.earthEngineProjectIdStorageKey());
-      }
-    }
-    this.options.earthEngine = merged;
-    // 工具尚不存在（attach 之前）时跳过；已存在则即时同步新配置。
-    this.tools?.updateEarthEngineOptions(merged);
-    this.emit('statechange');
-  }
-
-  /** Earth Engine 字段的初始 project id（storage 优先于 options）。 */
-  getEarthEngineProjectId(): string {
-    return firstValue(
-      storageGet(this.earthEngineProjectIdStorageKey()),
-      this.options.earthEngine?.projectId,
-    );
-  }
-
-  /** 设置区内展示的本地化 Earth Engine 状态行。 */
-  getEarthEngineStatusText(): string {
-    const oauthClientId = firstValue(this.options.earthEngine?.oauthClientId);
-    const accessToken = this.options.earthEngine?.accessToken?.trim();
-    const projectId = this.options.earthEngine?.projectId?.trim() ?? '';
-    // 工具运行后会把初始化结果写入 state.data.earthEngine，据此展示更详细的状态。
-    const earthEngine = this.state.data?.earthEngine as
-      | { initialized?: boolean; layerCount?: number }
-      | undefined;
-    // 状态优先级：无凭据 > 无 project id > 已初始化详情 > 已配置待初始化。
-    if (!oauthClientId && !accessToken) {
-      return this.translate('eeStatusNoCredentials');
-    }
-    if (!projectId) {
-      return this.translate('eeStatusNoProject');
-    }
-    return earthEngine
-      ? this.translate('eeStatusInitialized', {
-          initialized: earthEngine.initialized ? this.translate('eeYes') : this.translate('eeNo'),
-          count: earthEngine.layerCount ?? 0,
-        })
-      : this.translate('eeStatusConfigured');
-  }
 
   // --------------------------------------------------------- 配置完备性
 

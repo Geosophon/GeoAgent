@@ -104,33 +104,6 @@ pnpm dev
 
 Open <http://localhost:5173/examples/arcgis-scene/>.
 
-## Earth Engine Example
-
-Google Earth Engine tools enabled via the panel's `earthEngine` option. Copy
-`.env.example` to `.env` and set the Vite environment variables:
-
-```bash
-cp .env.example .env
-```
-
-```env
-VITE_GEE_OAUTH_CLIENT_ID=your-client-id.apps.googleusercontent.com
-# Optional default. Users can also enter their own project ID in the panel.
-VITE_GEE_PROJECT_ID=
-```
-
-Then run:
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/earth-engine/>.
-
-For a public deployment, configure `VITE_GEE_OAUTH_CLIENT_ID` at build time and
-leave `VITE_GEE_PROJECT_ID` unset so each user can enter their own Earth
-Engine-enabled Google Cloud project ID in the GeoAgent panel.
-
 ## MapLibre GL React Example
 
 The React example renders `<GeoAgentPanel map={map} />` in a left sidebar once

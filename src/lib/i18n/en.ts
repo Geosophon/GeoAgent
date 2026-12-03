@@ -6,7 +6,7 @@
 
 /**
  * 英文语言包：覆盖 GeoAgent 面板的全部 UI 文案（标题、状态徽章、设置表单、
- * Earth Engine 区块、权限开关、提示词表单、对话角色、运行日志、配置提示与
+ * 权限开关、提示词表单、对话角色、运行日志、配置提示与
  * 错误信息）。字符串中的 `{name}` 为占位符，运行时由 `t()` 用参数插值替换。
  */
 export const en = {
@@ -33,19 +33,6 @@ export const en = {
   modelLabel: 'Model',
   useLatestButton: 'Use latest',
   modelNamePlaceholder: 'Model name',
-
-  // Earth Engine 区块。
-  earthEngineSummary: 'Earth Engine',
-  earthEngineProjectLabel: 'Project ID',
-  eeStatusNoCredentials:
-    'OAuth Client ID or access token is not configured by this app. Set VITE_GEE_OAUTH_CLIENT_ID or provide earthEngine.accessToken before running Earth Engine tools.',
-  eeStatusNoProject:
-    'Enter an Earth Engine project ID before running Earth Engine tools.',
-  eeStatusInitialized: 'Initialized: {initialized}; layers: {count}.',
-  eeStatusConfigured: 'Earth Engine tools configured.',
-  eeYes: 'yes',
-  eeNo: 'no',
-
   // 权限开关。
   permissionRowLabel: 'Agent permissions',
   permissionCodeLabel: 'MapLibre JS',

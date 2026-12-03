@@ -16,8 +16,6 @@ export const HOMEPAGE_I18N: Record<
     basicDesc: string;
     reactTitle: string;
     reactDesc: string;
-    earthEngineTitle: string;
-    earthEngineDesc: string;
     leafletTitle: string;
     leafletDesc: string;
     openlayersTitle: string;
@@ -40,10 +38,7 @@ export const HOMEPAGE_I18N: Record<
     basicTitle: 'MapLibre GL Example',
     basicDesc: 'Use the vanilla `GeoAgentControl` with a MapLibre map.',
     reactTitle: 'MapLibre GL React Example',
-    reactDesc: 'Render `GeoAgentPanel` in a React sidebar beside the map.',
-    earthEngineTitle: 'Earth Engine Example',
-    earthEngineDesc: 'Use browser OAuth to add Google Earth Engine catalog layers and indexes.',
-    leafletTitle: 'Leaflet Example',
+    reactDesc: 'Render `GeoAgentPanel` in a React sidebar beside the map.',    leafletTitle: 'Leaflet Example',
     leafletDesc: 'Run the same GeoAgent tools on a plain Leaflet map via the compatibility engine.',
     openlayersTitle: 'OpenLayers Example',
     openlayersDesc:
@@ -67,10 +62,7 @@ export const HOMEPAGE_I18N: Record<
     basicTitle: 'MapLibre GL 示例',
     basicDesc: '在 MapLibre 地图上使用原生 `GeoAgentControl`。',
     reactTitle: 'MapLibre GL React 示例',
-    reactDesc: '在地图旁的 React 侧栏中渲染 `GeoAgentPanel`。',
-    earthEngineTitle: 'Earth Engine 示例',
-    earthEngineDesc: '通过浏览器 OAuth 添加 Google Earth Engine 目录图层与指数。',
-    leafletTitle: 'Leaflet 示例',
+    reactDesc: '在地图旁的 React 侧栏中渲染 `GeoAgentPanel`。',    leafletTitle: 'Leaflet 示例',
     leafletDesc: '通过兼容引擎在 Leaflet 地图上运行相同的 GeoAgent 工具。',
     openlayersTitle: 'OpenLayers 示例',
     openlayersDesc: '通过兼容引擎在 OpenLayers 地图上运行相同的 GeoAgent 工具。',
@@ -91,10 +83,7 @@ export const HOMEPAGE_I18N: Record<
     basicTitle: 'MapLibre GL 範例',
     basicDesc: '在 MapLibre 地圖上使用原生 `GeoAgentControl`。',
     reactTitle: 'MapLibre GL React 範例',
-    reactDesc: '在地圖旁的 React 側欄中渲染 `GeoAgentPanel`。',
-    earthEngineTitle: 'Earth Engine 範例',
-    earthEngineDesc: '透過瀏覽器 OAuth 加入 Google Earth Engine 目錄圖層與指數。',
-    leafletTitle: 'Leaflet 範例',
+    reactDesc: '在地圖旁的 React 側欄中渲染 `GeoAgentPanel`。',    leafletTitle: 'Leaflet 範例',
     leafletDesc: '透過相容引擎在 Leaflet 地圖上執行相同的 GeoAgent 工具。',
     openlayersTitle: 'OpenLayers 範例',
     openlayersDesc: '透過相容引擎在 OpenLayers 地圖上執行相同的 GeoAgent 工具。',

@@ -57,7 +57,7 @@ function ReactExample() {
       // 全球初始范围：加载时整个世界都在视野内。
       center: [10, 12],
       zoom: 1.6,
-      bearing: 0, // 指北，与 Earth Engine 示例保持一致
+      bearing: 0, // 指北
       maxPitch: 85,
       // preserveDrawingBuffer 保留绘图缓冲区，agent 的地图截图工具才能从 canvas 读帧。
       canvasContextAttributes: { preserveDrawingBuffer: true },

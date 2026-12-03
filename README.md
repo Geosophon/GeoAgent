@@ -25,7 +25,6 @@ core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / S
 - Map tools for camera movement, projection, basemaps, markers, GeoJSON, XYZ tiles, layer visibility, opacity, feature queries, screenshots, and layer cleanup
 - Route planning (via the `routePlan` option, dual provider): Tianditu or AMap, with `plan_drive` for driving routes (with turn hints) and `plan_transit` for bus/metro routes; transit routes render in layers — a white-cased alignment line, solid red ride segments, dashed gray-blue walk segments, and numbered station badges (①②③…) — with origin/destination given as place names or "lat,lon" coordinates, drawn as ordinary removable layers
   - AMap (`provider: 'amap'`, or auto-enabled when only AMap endpoints are set): WGS-84 ↔ GCJ-02 coordinates are converted automatically; transit needs `amapCity` (origin city); browsers cannot call restapi.amap.com directly (CORS), so point `amapDriveUrl`/`amapTransitUrl` at a same-origin proxy (the demo dev server ships `/api/amap/drive` and `/api/amap/transit`, holding `AMAP_SERVER_KEY` server-side; set `VITE_AMAP_ROUTE_PROVIDER=1` and `VITE_AMAP_CITY` in `.env` to switch)
-- Optional Google Earth Engine tools for catalog search, OAuth initialization, dataset tile layers, normalized difference indexes, visualization updates, snippets, and bounded statistics
 - Optional MapLibre JavaScript execution tool, disabled by default
 - Destructive layer removal tools gated behind a separate toggle
 - Copy the visible conversation log as Markdown
@@ -256,7 +255,6 @@ provides a language dropdown that persists the choice in `localStorage`
 | `allowDestructiveToolsDefault` | `boolean`                                                      | `true`                |
 | `showPermissionToggles`        | `boolean`                                                      | `false`               |
 | `basemaps`                     | `Record<string, string \| StyleSpecification>`                 | built-in basemaps     |
-| `earthEngine`                  | `EarthEngineOptions`                                           |
 | `routePlan`                     | `RoutePlanOptions`                                             | `undefined`           | `undefined`           |
 | `mapEngine`                    | `GeoAgentMapEngine`                                            | maplibre-gl           |
 
@@ -341,8 +339,6 @@ What works and what does not, by design:
   failing silently.
 - A Leaflet host never loads `maplibre-gl` at runtime: the package imports
   it lazily, only for the default MapLibre engine.
-- Earth Engine tiles load as plain XYZ raster overlays.
-
 ### Running on OpenLayers
 
 The same tools also run on a plain [OpenLayers](https://openlayers.org/) map,
@@ -424,8 +420,6 @@ What works and what does not, by design:
   unsupported instead of failing silently.
 - An OpenLayers host never loads `maplibre-gl` at runtime: the package
   imports it lazily, only for the default MapLibre engine.
-- Earth Engine tiles load as plain XYZ raster overlays.
-
 ### Running on the ArcGIS Maps SDK (including @arcgis/map-components)
 
 The same tools also run on an [ArcGIS Maps SDK for JavaScript](https://developers.arcgis.com/javascript/)
@@ -529,40 +523,7 @@ What works and what does not, by design:
   still reports unsupported instead of failing silently.
 - An ArcGIS host never loads `maplibre-gl` at runtime: the package imports
   it lazily, only for the default MapLibre engine.
-- Earth Engine tiles load as plain XYZ raster overlays.
 
-### Earth Engine Options
-
-```typescript
-new GeoAgentControl({
-  earthEngine: {
-    oauthClientId: "YOUR_GOOGLE_OAUTH_CLIENT_ID",
-    projectId: "your-earth-engine-project",
-    includeCommunityCatalog: true,
-  },
-});
-```
-
-The Earth Engine integration uses browser OAuth through the official
-`@google/earthengine` package. Service account private keys are intentionally
-not supported in this browser-only package. Use a backend proxy if your
-deployment needs service account access.
-
-Host applications that already authenticate Earth Engine outside the browser
-can provide a short-lived OAuth access token instead of launching browser
-OAuth:
-
-```typescript
-new GeoAgentControl({
-  earthEngine: {
-    accessToken: "SHORT_LIVED_EARTH_ENGINE_ACCESS_TOKEN",
-    tokenType: "Bearer",
-    tokenExpiresIn: 3600,
-    projectId: "your-earth-engine-project",
-    includeCommunityCatalog: true,
-  },
-});
-```
 
 Access tokens are passed to the browser JavaScript runtime and should be
 short-lived. Do not persist them in page source, notebooks, local storage, or
@@ -613,14 +574,6 @@ Add the GeoJSON URL https://raw.githubusercontent.com/plotly/datasets/master/geo
 ```
 
 ```text
-Search Google Earth Engine for SRTM elevation datasets, then add the SRTM image with a terrain palette.
-```
-
-```text
-Load Sentinel-2 surface reflectance for Knoxville in June 2024 and calculate NDVI using B8 and B4.
-```
-
-```text
 Hide the US counties layer, then show it again.
 ```
 
@@ -659,15 +612,11 @@ field in `package.json`; CI and the Dockerfile install the pinned version).
 
 The demo site (homepage + examples) is a Vite multi-page React app styled
 with shadcn/ui and Tailwind CSS 4; its source lives in `src/demo/` and
-`examples/`. The example pages: `basic`, `react`, `earth-engine`, `leaflet`,
+`examples/`. The example pages: `basic`, `react`, `leaflet`,
 `openlayers`, `arcgis-map` (`<arcgis-map>`, MapView 2D), and `arcgis-scene`
 (`<arcgis-scene>`, SceneView 3D). The published library itself stays
 framework-agnostic with its own stylesheet and is not affected by the demo
 stack.
-
-For the Earth Engine example, set `VITE_GEE_OAUTH_CLIENT_ID` in `.env`.
-`VITE_GEE_PROJECT_ID` is optional; when it is omitted, users can enter their
-own Earth Engine-enabled Google Cloud project ID in the GeoAgent panel.
 
 ### Request limits, snapshots, and tool outcomes
 
@@ -677,8 +626,7 @@ The timeout includes body reads; the byte limit applies to the decoded response.
 Feature and position limits apply to remote and inline GeoJSON. Invalid data is
 rejected before modifying the map. Replacement creates the new source and layers
 first; creation failure removes partial resources and preserves the original layer.
-Earth Engine catalog requests use bounded reads too (30 seconds, 20 MiB per request);
-cancellation does not trigger a fallback request.
+Cancellation does not trigger a fallback request.
 
 `getConversation()` returns an independent array of frozen, readonly entries.
 Updates replace entries; unchanged entries retain stable references. `getState()`

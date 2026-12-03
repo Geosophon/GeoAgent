@@ -6,7 +6,6 @@ import type { GeoJsonLimits } from '../utils/geojson';
 import type { Map, StyleSpecification } from 'maplibre-gl';
 import type { GeoAgentLocale } from '../i18n';
 import type { GeoAgentMapEngine } from './tools/geoagent-tools';
-import type { EarthEngineOptions } from './earth-engine/earth-engine';
 import type { PlaceSearchOptions } from './geocoding/place-search';
 import type { RoutePlanOptions } from './routing/route-plan';
 
@@ -190,12 +189,6 @@ export interface GeoAgentControlOptions {
    * 代理可用的已知底图 style ID 表。
    */
   basemaps?: Record<string, string | StyleSpecification>;
-
-  /**
-   * 可选的 Google Earth Engine 工具配置。默认走浏览器 OAuth；宿主应用也可以
-   * 提供短期 access token。不要向这个浏览器端包提供 service account 私钥。
-   */
-  earthEngine?: EarthEngineOptions;
 
   /**
    * 地名/地址搜索配置（三级回退：天地图 → ArcGIS geocoder → LLM）。

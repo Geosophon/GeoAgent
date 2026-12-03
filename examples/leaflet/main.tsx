@@ -7,7 +7,7 @@
  *   星空背景等 MapLibre 专属特性；
  * - agent 工具调用全部经由 leaflet 兼容 shim 转译执行，必须在
  *   mapEngine prop 中声明 kind: "leaflet" 并显式传入 L 命名空间；
- * - basic / react / earth-engine 示例（MapLibre 原生引擎）则不需要这一步。
+ * - basic / react 示例（MapLibre 原生引擎）则不需要这一步。
  */
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';

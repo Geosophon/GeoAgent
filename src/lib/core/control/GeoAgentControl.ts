@@ -33,10 +33,6 @@ interface GeoAgentUi {
   modelSuggestions: HTMLUListElement;
   loadModelsButton: HTMLButtonElement;
   configNote: HTMLDivElement;
-  earthEngineDetails: HTMLDetailsElement;
-  earthEngineClientIdInput: HTMLInputElement;
-  earthEngineProjectIdInput: HTMLInputElement;
-  earthEngineStatus: HTMLDivElement;
   permissionRow: HTMLDivElement;
   allowCodeInput: HTMLInputElement;
   allowDestructiveInput: HTMLInputElement;
@@ -374,9 +370,8 @@ export class GeoAgentControl implements IControl {
   }
 
   /**
-   * 创建浮动面板 DOM：头部（标题/状态徽标/关闭按钮）、设置区、Earth Engine
-   * 区、权限开关行、聊天日志与输入表单，以及两个 resize 手柄；随后收集元素
-   * 引用、装配 Earth Engine 控件并绑定事件。
+   * 创建浮动面板 DOM：头部（标题/状态徽标/关闭按钮）、设置区、权限开关行、
+   * 聊天日志与输入表单，以及两个 resize 手柄；随后收集元素引用并绑定事件。
    */
   private createPanel(): HTMLElement {
     const panel = document.createElement('div');
@@ -446,18 +441,6 @@ export class GeoAgentControl implements IControl {
         </div>
       </details>
 
-      <details class="geoagent-earth-engine">
-        <summary>${this.core.translate('earthEngineSummary')}</summary>
-        <input class="geoagent-ee-client-id" type="hidden" />
-        <div class="geoagent-earth-engine-grid">
-          <label>
-            ${this.core.translate('earthEngineProjectLabel')}
-            <input class="geoagent-ee-project-id" autocomplete="off" placeholder="Earth Engine project" />
-          </label>
-        </div>
-        <div class="geoagent-earth-engine-status"></div>
-      </details>
-
       <div class="geoagent-toggle-row" aria-label="${this.core.translate('permissionRowLabel')}">
         <label class="geoagent-checkbox-row">
           <input class="geoagent-allow-code" type="checkbox" />
@@ -501,10 +484,6 @@ export class GeoAgentControl implements IControl {
       modelSuggestions: this.requiredElement(content, '.geoagent-model-suggestions'),
       loadModelsButton: this.requiredElement(content, '.geoagent-load-models'),
       configNote: this.requiredElement(content, '.geoagent-config-note'),
-      earthEngineDetails: this.requiredElement(content, '.geoagent-earth-engine'),
-      earthEngineClientIdInput: this.requiredElement(content, '.geoagent-ee-client-id'),
-      earthEngineProjectIdInput: this.requiredElement(content, '.geoagent-ee-project-id'),
-      earthEngineStatus: this.requiredElement(content, '.geoagent-earth-engine-status'),
       permissionRow: this.requiredElement(content, '.geoagent-toggle-row'),
       allowCodeInput: this.requiredElement(content, '.geoagent-allow-code'),
       allowDestructiveInput: this.requiredElement(content, '.geoagent-allow-destructive'),
@@ -520,7 +499,6 @@ export class GeoAgentControl implements IControl {
     };
     // 权限开关行默认隐藏，只有宿主显式开启才展示。
     this.ui.permissionRow.hidden = !this.options.showPermissionToggles;
-    this.setupEarthEngineControls();
     this.populateProviderOptions();
     this.wireUiEvents();
     this.syncUiFromState();
@@ -548,39 +526,6 @@ export class GeoAgentControl implements IControl {
       option.textContent = provider.label;
       this.ui.providerSelect.appendChild(option);
     }
-  }
-
-  /** 装配 Earth Engine 设置区：按凭据完整度决定展开状态，并同步配置进核心。 */
-  private setupEarthEngineControls(): void {
-    if (!this.ui) {
-      return;
-    }
-    // 宿主未提供配置或显式 enabled=false 时整块隐藏。
-    const enabled =
-      !!this.options.earthEngine && this.options.earthEngine.enabled !== false;
-    this.ui.earthEngineDetails.hidden = !enabled;
-    if (!enabled) {
-      return;
-    }
-    const oauthClientId = this.options.earthEngine?.oauthClientId?.trim() ?? '';
-    const accessToken = this.options.earthEngine?.accessToken?.trim() ?? '';
-    const projectId = this.core.getEarthEngineProjectId();
-    this.ui.earthEngineClientIdInput.value = oauthClientId;
-    this.ui.earthEngineProjectIdInput.value = projectId;
-    // 缺凭据或缺 project id 时默认展开该区，引导用户补全。
-    this.ui.earthEngineDetails.open = (!oauthClientId && !accessToken) || !projectId;
-    // 在 `attach` 创建工具之前把设置合并进核心选项，保证工具观察到的值
-    // 与面板展示的一致。
-    this.core.setEarthEngineSettings({ oauthClientId, projectId });
-    this.renderEarthEngineStatus();
-  }
-
-  /** 把核心计算的 Earth Engine 状态文案渲染到设置区（区块隐藏时跳过）。 */
-  private renderEarthEngineStatus(): void {
-    if (!this.ui || this.ui.earthEngineDetails.hidden) {
-      return;
-    }
-    this.ui.earthEngineStatus.textContent = this.core.getEarthEngineStatusText();
   }
 
   // ------------------------------------------------------------- UI 事件
@@ -661,10 +606,6 @@ export class GeoAgentControl implements IControl {
       }
       event.preventDefault();
       this.selectModelSuggestion(item.getAttribute('data-value') ?? '');
-    });
-    ui.earthEngineProjectIdInput.addEventListener('input', () => {
-      this.core.setEarthEngineSettings({ projectId: ui.earthEngineProjectIdInput.value });
-      this.renderEarthEngineStatus();
     });
     ui.allowCodeInput.addEventListener('change', () => {
       this.core.setAllowCodeExecution(ui.allowCodeInput.checked);
@@ -895,7 +836,6 @@ export class GeoAgentControl implements IControl {
     this.ui.baseUrlLabel.hidden = !provider.requiresBaseUrl;
     this.ui.allowCodeInput.checked = state.allowCodeExecution;
     this.ui.allowDestructiveInput.checked = state.allowDestructiveTools;
-    this.renderEarthEngineStatus();
   }
 
   /** 读取下拉框当前选中的 provider，校验合法后返回；非法时回退到当前状态值。 */

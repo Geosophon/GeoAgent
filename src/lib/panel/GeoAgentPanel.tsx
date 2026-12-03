@@ -154,17 +154,6 @@ export function GeoAgentPanel({
   const [planOpen, setPlanOpen] = useState(false);
   // 未完成配置时默认展开设置区，方便用户先填 key。
   const [settingsOpen, setSettingsOpen] = useState(() => !core.isConfigured());
-  // Earth Engine 区块：缺少凭据（OAuth Client ID / access token 都没有）或
-  // 还没有项目 ID 时默认展开，引导用户先完成配置。
-  const [earthEngineOpen, setEarthEngineOpen] = useState(() => {
-    const ee = core.options.earthEngine;
-    const hasCredentials = !!(ee?.oauthClientId?.trim() || ee?.accessToken?.trim());
-    return hasCredentials === false || !core.getEarthEngineProjectId();
-  });
-  const [earthEngineProjectId, setEarthEngineProjectId] = useState(
-    () => core.getEarthEngineProjectId(),
-  );
-
   const logRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   // 用 ref 持有 onStateChange 回调，使订阅 effect 无需因回调更新而重新绑定。
@@ -179,8 +168,6 @@ export function GeoAgentPanel({
   const providerConfigs = core.providerConfigs();
   const configured = core.isConfigured();
   const busy = state.busy;
-  // Earth Engine 设置区是否渲染：仅当配置了 earthEngine 且未被显式禁用时显示。
-  const earthEngineEnabled = !!core.options.earthEngine && core.options.earthEngine.enabled !== false;
   // 任务计划快照（agent 经 create_plan / update_plan_step 经 state.data.plan 推送）。
   const plan = (state.data as { plan?: GeoAgentPlan | null } | undefined)?.plan;
   const planHasActive = !!plan?.steps.some((step) => step.status === 'in_progress');
@@ -254,10 +241,7 @@ export function GeoAgentPanel({
     setStatus(core.getStatus());
     setNote(core.getNote());
     setApiKey(core.getCommittedApiKey());
-    setEarthEngineProjectId(core.getEarthEngineProjectId());
     setSettingsOpen(!core.isConfigured());
-    const ee = core.options.earthEngine;
-    setEarthEngineOpen(!(ee?.oauthClientId?.trim() || ee?.accessToken?.trim()) || !core.getEarthEngineProjectId());
     setPrompt('');
     wasConfiguredRef.current = core.isConfigured();
 
@@ -641,47 +625,6 @@ export function GeoAgentPanel({
         </CollapsibleContent>
       </Collapsible>
 
-      {/* Earth Engine 设置 */}
-      {earthEngineEnabled && (
-        <Collapsible
-          open={earthEngineOpen}
-          onOpenChange={setEarthEngineOpen}
-          className="shrink-0 border-b"
-        >
-          <CollapsibleTrigger className="hover:bg-accent/60 flex w-full items-center gap-1 px-3 py-2 text-xs font-semibold">
-            <ChevronDownIcon
-              className={cn('size-3.5 transition-transform', !earthEngineOpen && '-rotate-90')}
-            />
-            {core.translate('earthEngineSummary')}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="grid gap-2 px-3 pt-0.5 pb-3">
-              <Label className="flex-col items-start gap-1" htmlFor="geoagent-panel-ee-project">
-                {core.translate('earthEngineProjectLabel')}
-                <Input
-                  id="geoagent-panel-ee-project"
-                  data-testid="geoagent-ee-project-id"
-                  autoComplete="off"
-                  value={earthEngineProjectId}
-                  placeholder="Earth Engine project"
-                  onChange={(event) => {
-                    // 本地受控值与 core 设置同步更新，保证状态文本即时反映。
-                    setEarthEngineProjectId(event.target.value);
-                    core.setEarthEngineSettings({ projectId: event.target.value });
-                  }}
-                />
-              </Label>
-              {/* Earth Engine 鉴权/初始化状态说明文本。 */}
-              <div
-                data-testid="geoagent-earth-engine-status"
-                className="text-muted-foreground text-xs leading-relaxed"
-              >
-                {core.getEarthEngineStatusText()}
-              </div>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
 
       {/* 权限开关 */}
       {options.showPermissionToggles && (

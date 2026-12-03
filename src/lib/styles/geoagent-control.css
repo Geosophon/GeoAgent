@@ -214,11 +214,10 @@ body.geoagent-panel-resizing {
   overflow-y: auto;
 }
 
-/* Settings, Earth Engine, toggles and the prompt form keep their natural size;
+/* Settings, toggles and the prompt form keep their natural size;
    only the conversation log flexes to fill (and scrolls) so the form and its
    action buttons stay visible instead of being pushed past the panel. */
 .geoagent-settings,
-.geoagent-earth-engine,
 .geoagent-toggle-row,
 .geoagent-form {
   flex: 0 0 auto;
@@ -381,38 +380,6 @@ body.geoagent-panel-resizing {
 .geoagent-config-note.info {
   background: #eef2f7;
   color: #475569;
-}
-
-.geoagent-earth-engine {
-  border: 1px solid #d7dde5;
-  border-radius: 6px;
-  background: #f8fafc;
-}
-
-.geoagent-earth-engine[hidden] {
-  display: none;
-}
-
-.geoagent-earth-engine summary {
-  padding: 8px 10px;
-  color: #17202a;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.geoagent-earth-engine-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding: 0 10px 8px;
-}
-
-.geoagent-earth-engine-status {
-  padding: 0 10px 10px;
-  color: #64748b;
-  font-size: 12px;
-  line-height: 1.35;
 }
 
 .geoagent-toggle-row {
@@ -664,10 +631,6 @@ body.geoagent-panel-resizing {
   }
 
   .geoagent-settings-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .geoagent-earth-engine-grid {
     grid-template-columns: 1fr;
   }
 

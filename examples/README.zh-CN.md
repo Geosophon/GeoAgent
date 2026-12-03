@@ -91,33 +91,6 @@ pnpm dev
 
 打开 <http://localhost:5173/examples/arcgis-scene/>.
 
-## Earth Engine 示例
-
-通过面板的 `earthEngine` 选项启用 Google Earth Engine 工具。把
-`.env.example` 复制为 `.env` 并设置 Vite 环境变量：
-
-```bash
-cp .env.example .env
-```
-
-```env
-VITE_GEE_OAUTH_CLIENT_ID=your-client-id.apps.googleusercontent.com
-# 可选的默认值。用户也可以在面板中输入自己的项目 ID。
-VITE_GEE_PROJECT_ID=
-```
-
-然后运行：
-
-```bash
-pnpm dev
-```
-
-打开 <http://localhost:5173/examples/earth-engine/>。
-
-公开部署时，请在构建时配置 `VITE_GEE_OAUTH_CLIENT_ID`，并保留
-`VITE_GEE_PROJECT_ID` 为空，这样每个用户都可以在 GeoAgent 面板中输入自己
-启用了 Earth Engine 的 Google Cloud 项目 ID。
-
 ## MapLibre GL React 示例
 
 地图就绪后，在左侧栏渲染 `<GeoAgentPanel map={map} />`。面板负责绑定地图，

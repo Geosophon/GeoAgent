@@ -2,7 +2,7 @@ import type { GeoAgentMessageKey } from './en';
 
 /**
  * GeoAgent 控件的简体中文（zh-CN）UI 文案包。品牌名与技术名词
- * （MapLibre JS、Earth Engine、占位 key 格式等）刻意与英文保持一致。
+ * （MapLibre JS、占位 key 格式等）刻意与英文保持一致。
  * `Record<GeoAgentMessageKey, string>` 类型标注使 key 集合在编译期与
  * `en.ts` 严格对齐。
  */
@@ -33,17 +33,6 @@ export const zhCN: Record<GeoAgentMessageKey, string> = {
   modelLabel: '模型',
   useLatestButton: '使用最新',
   modelNamePlaceholder: '模型名称',
-
-  earthEngineSummary: 'Earth Engine',
-  earthEngineProjectLabel: '项目 ID',
-  eeStatusNoCredentials:
-    '应用尚未配置 OAuth Client ID 或访问令牌。请先设置 VITE_GEE_OAUTH_CLIENT_ID 或提供 earthEngine.accessToken，再运行 Earth Engine 工具。',
-  eeStatusNoProject: '运行 Earth Engine 工具前请先填写 Earth Engine 项目 ID。',
-  eeStatusInitialized: '初始化状态：{initialized}；图层数量：{count}。',
-  eeStatusConfigured: 'Earth Engine 工具已配置。',
-  eeYes: '是',
-  eeNo: '否',
-
   permissionRowLabel: '智能体权限',
   permissionCodeLabel: 'MapLibre JS',
   permissionDestructiveLabel: '允许删除图层',

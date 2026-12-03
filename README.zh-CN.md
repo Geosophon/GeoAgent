@@ -24,7 +24,6 @@
 - 地图工具覆盖相机移动、投影、底图、标记点、GeoJSON、XYZ 瓦片、图层可见性、透明度、要素查询、截图与图层清理
 - 路径规划（`routePlan` 配置，双提供方）：天地图或高德地图，`plan_drive` 驾车路线（含转向提示点）与 `plan_transit` 公交/地铁路线；公交路线以「白色描边走向线 + 红色乘车段实线 + 灰蓝虚线步行接驳段 + 圆点圈码站点徽标（①②③…）」分层渲染，起终点支持地名或 "lat,lon" 坐标，图层可正常显隐/移除
   - 高德（`provider: 'amap'` 或只配高德端点时自动启用）：坐标自动做 WGS-84 ↔ GCJ-02 转换；公交需 `amapCity`（起点城市）；浏览器直连 restapi.amap.com 会被 CORS 拦截，需把 `amapDriveUrl`/`amapTransitUrl` 指向同源代理（demo 的 dev server 内置 `/api/amap/drive`、`/api/amap/transit`，服务端持有 `AMAP_SERVER_KEY`；`.env` 设 `VITE_AMAP_ROUTE_PROVIDER=1` 切换、`VITE_AMAP_CITY` 指定城市）
-- 可选的 Google Earth Engine 工具：目录检索、OAuth 初始化、数据集瓦片图层、归一化差异指数、可视化更新、代码片段与区域统计
 - 可选的 MapLibre JavaScript 执行工具，默认关闭
 - 破坏性图层删除工具由独立开关控制
 - 可将可见的对话日志复制为 Markdown
@@ -242,7 +241,6 @@ LLM_API_MODEL=your-model-id
 | `allowDestructiveToolsDefault` | `boolean`                                                      | `true`              |
 | `showPermissionToggles`        | `boolean`                                                      | `false`             |
 | `basemaps`                     | `Record<string, string \| StyleSpecification>`                 | 内置底图            |
-| `earthEngine`                  | `EarthEngineOptions`                                           |
 | `routePlan`                     | `RoutePlanOptions`                                             | `undefined`          | `undefined`         |
 | `mapEngine`                    | `GeoAgentMapEngine`                                            | maplibre-gl         |
 
@@ -323,8 +321,6 @@ addGeoAgentToLeafletMap(agent, map, { position: 'topleft' });
   报告不支持，而不是静默失败。
 - Leaflet 宿主在运行时永远不会加载 `maplibre-gl`：本包只在默认的 MapLibre
   引擎下才惰性导入它。
-- Earth Engine 瓦片以普通 XYZ raster 覆盖物加载。
-
 ### 在 OpenLayers 上运行
 
 同样的工具也可以运行在纯 [OpenLayers](https://openlayers.org/) 地图上，由
@@ -399,8 +395,6 @@ addGeoAgentToOpenLayersMap(agent, map, { position: 'top-left' });
   source——仍会报告不支持，而不是静默失败。
 - OpenLayers 宿主在运行时永远不会加载 `maplibre-gl`：本包只在默认的
   MapLibre 引擎下才惰性导入它。
-- Earth Engine 瓦片以普通 XYZ raster 覆盖物加载。
-
 ### 在 ArcGIS Maps SDK 上运行（含 @arcgis/map-components）
 
 同样的工具也可以运行在 [ArcGIS Maps SDK for JavaScript](https://developers.arcgis.com/javascript/)
@@ -493,41 +487,7 @@ addGeoAgentToArcGISMap(agent, mapEl, { position: 'top-left' });
   不会静默失败。
 - ArcGIS 宿主在运行时永远不会加载 `maplibre-gl`：只有默认 MapLibre 引擎才会
   惰性加载它。
-- Earth Engine 瓦片照旧作为普通 XYZ raster 覆盖层加载。
 
-### Earth Engine 配置
-
-```typescript
-new GeoAgentControl({
-  earthEngine: {
-    oauthClientId: "YOUR_GOOGLE_OAUTH_CLIENT_ID",
-    projectId: "your-earth-engine-project",
-    includeCommunityCatalog: true,
-  },
-});
-```
-
-Earth Engine 集成通过官方 `@google/earthengine` 包走浏览器 OAuth。本纯浏览器
-包有意不支持服务账号私钥；如果你的部署需要服务账号访问，请使用后端代理。
-
-已经在浏览器外完成 Earth Engine 认证的宿主应用，可以提供短期 OAuth access
-token 代替发起浏览器 OAuth：
-
-```typescript
-new GeoAgentControl({
-  earthEngine: {
-    accessToken: "SHORT_LIVED_EARTH_ENGINE_ACCESS_TOKEN",
-    tokenType: "Bearer",
-    tokenExpiresIn: 3600,
-    projectId: "your-earth-engine-project",
-    includeCommunityCatalog: true,
-  },
-});
-```
-
-Access token 会被传入浏览器 JavaScript 运行时，因此应当是短效的。不要把它
-持久化在页面源码、notebook、localStorage 或 sessionStorage 中。面向不可信
-用户或生产部署时，优先使用后端代理。
 
 ## 浏览器凭据
 
@@ -569,14 +529,6 @@ MapLibre JavaScript 工具与图层删除工具默认启用。它们的复选框
 ```
 
 ```text
-在 Google Earth Engine 中检索 SRTM 高程数据集，然后用地形色带添加 SRTM 影像。
-```
-
-```text
-加载 Knoxville 2024 年 6 月的 Sentinel-2 地表反射率数据，并用 B8 与 B4 计算 NDVI。
-```
-
-```text
 隐藏美国县界图层，然后再显示出来。
 ```
 
@@ -615,13 +567,9 @@ CI 与 Dockerfile 会安装该固定版本）。
 
 演示站点（首页 + 示例页）是基于 Vite 的多页 React 应用，使用 shadcn/ui 与
 Tailwind CSS 4 构建样式；其源码位于 `src/demo/` 与 `examples/`。示例页包括：
-`basic`、`react`、`earth-engine`、`leaflet`、`openlayers`、`arcgis-map`
+`basic`、`react`、`leaflet`、`openlayers`、`arcgis-map`
 （`<arcgis-map>`，MapView 2D）与 `arcgis-scene`（`<arcgis-scene>`，SceneView
 3D）。已发布的 npm 库本体保持框架无关并自带样式表，不受演示技术栈影响。
-
-Earth Engine 示例需要在 `.env` 中设置 `VITE_GEE_OAUTH_CLIENT_ID`。
-`VITE_GEE_PROJECT_ID` 可选；省略时用户可以在 GeoAgent 面板中自行输入其
-启用 Earth Engine 的 Google Cloud 项目 ID。
 
 ### 数据请求、会话快照与工具结果
 
@@ -641,8 +589,7 @@ new GeoAgentControl({
 
 上述值也是默认值。数据会在修改地图前验证；超时、取消、超限和非法数据会返回
 明确错误。GeoJSON 替换先创建新 source 和全部 layer，创建失败时清理新资源并
-保留原图层。Earth Engine 目录请求共用有界读取机制，单次默认 30 秒、20 MiB；
-取消不会触发备用目录重试。
+保留原图层。取消不会触发备用目录重试。
 
 `getConversation()` 返回独立数组，条目为冻结的只读对象；核心更新条目时生成
 新引用，未变更条目保持引用稳定。`getState()` 复制 `data` 中的普通对象、数组

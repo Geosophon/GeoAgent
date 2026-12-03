@@ -39,13 +39,13 @@ describe("i18n messages", () => {
       "请添加 API 密钥 以开始。",
     );
     expect(
-      t("zh-CN", "eeStatusInitialized", { initialized: "是", count: 3 }),
-    ).toBe("初始化状态：是；图层数量：3。");
+      t("zh-CN", "logRunningToolsGroup", { tool: "add_marker", step: 2 }),
+    ).toBe("正在执行工具 add_marker（第 2 步）");
   });
 
   it("leaves unknown placeholders untouched", () => {
-    expect(t("en", "eeStatusInitialized", { initialized: "yes" })).toContain(
-      "{count}",
+    expect(t("en", "logRunningToolsGroup", { tool: "add_marker" })).toContain(
+      "{step}",
     );
   });
 

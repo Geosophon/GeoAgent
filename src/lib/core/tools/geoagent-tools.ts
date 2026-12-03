@@ -4,7 +4,7 @@ import { validateGeoJson, type GeoJsonLimits } from '../../utils/geojson';
  * GeoAgentTools — agent 工具层的引擎无关基类。
  *
  * 基类持有各地图引擎共享的全部内容：overlay 注册表、Style-Spec 物化记账、
- * GeoJSON / cluster / choropleth 构建器、Earth Engine 命令，以及 `runCommand`
+ * GeoJSON / cluster / choropleth 构建器，以及 `runCommand`
  * 入口。它通过每个子类提供的 MapLibre 形状 "surface"（命令面板）驱动地图：
  *
  * - `MapLibreAgentTools`   → 原生 maplibre-gl / mapbox-gl 地图本身
@@ -28,14 +28,6 @@ import type {
   StyleSpecification,
 } from "maplibre-gl";
 import {
-  buildGeeVisParams,
-  EarthEngineService,
-  parseBbox,
-  type EarthEngineOptions,
-} from "../earth-engine/earth-engine";
-import {
-  buildGeeSnippetTool,
-  buildGeeToolDefinitions,
   buildMapToolDefinitions,
   buildScriptTool,
   type ToolDefContext,
@@ -313,8 +305,8 @@ function normalizeGeoJsonArg(value: unknown): unknown {
 
 /** 一个由 agent 管理的地图叠加项（overlay）；各引擎共享的记账记录。 */
 export interface Overlay {
-  /** overlay 类别：geojson 数据、raster 瓦片、底图、marker、原生 source/layer、GEE 影像。 */
-  kind: "geojson" | "raster" | "basemap" | "marker" | "native" | "gee";
+  /** overlay 类别：geojson 数据、raster 瓦片、底图、marker、原生 source/layer。 */
+  kind: "geojson" | "raster" | "basemap" | "marker" | "native";
   /** overlay 名称，同时作为注册表 key 与 `remove_layer` 等工具的查找名。 */
   name: string;
   /** 该 overlay 拥有的全部 source id。 */
@@ -339,8 +331,6 @@ export interface Overlay {
   terrain?: { source: string; exaggeration?: number };
   /** sky 配置，移除 overlay 时需一并清除。 */
   sky?: JsonObject;
-  /** gee 类 overlay 对应的 Earth Engine 图层名，用于注销 GEE 服务侧记录。 */
-  geeLayerName?: string;
 }
 
 /**
@@ -853,8 +843,6 @@ export interface GeoAgentToolsOptions {
   allowCodeExecution: () => boolean;
   /** 是否允许 remove_layer / clear_layers 等破坏性操作的判定函数（宿主策略）。 */
   allowDestructiveTools: () => boolean;
-  /** Google Earth Engine 配置；未传或 disabled 时不注册 GEE 工具。 */
-  earthEngine?: EarthEngineOptions;
   /**
    * 地名/地址搜索配置（三级回退：天地图 → ArcGIS geocoder → LLM）。
    * 未传 tiandituKey 时第一级自动跳过；search_place 工具始终注册。
@@ -865,7 +853,7 @@ export interface GeoAgentToolsOptions {
    * 且端点为官方地址时，规划工具会返回明确的缺 key 错误。
    */
   routePlan?: RoutePlanOptions;
-  /** 向宿主 UI 发布非对话状态数据（如截图、GEE 状态）的回调。 */
+  /** 向宿主 UI 发布非对话状态数据（如截图）的回调。 */
   onStateDataChange?: (data: Record<string, unknown>) => void;
   /**
    * `map` 来自哪个地图库。每个子类负责校验；见 {@link GeoAgentMapEngine}
@@ -903,8 +891,6 @@ export abstract class GeoAgentTools {
   protected readonly overlays = new globalThis.Map<string, Overlay>();
   // 命令串行队列：runCommand 链式追加，保证并行工具调用逐条执行。
   private commandChain: Promise<void> = Promise.resolve();
-  /** Google Earth Engine 服务封装；未配置时为 undefined。 */
-  private readonly earthEngine?: EarthEngineService;
   /** 地名/地址搜索配置（天地图 key、端点、超时等）。 */
   private readonly placeSearch?: PlaceSearchOptions;
   /** 天地图路径规划配置（驾车/公交）。 */
@@ -927,11 +913,6 @@ export abstract class GeoAgentTools {
     this.allowCodeExecution = options.allowCodeExecution;
     this.allowDestructiveTools = options.allowDestructiveTools;
     this.onStateDataChange = options.onStateDataChange;
-    // 配置了 Earth Engine 且未显式禁用时创建服务实例，并立即向宿主发布初始状态。
-    if (options.earthEngine && options.earthEngine.enabled !== false) {
-      this.earthEngine = new EarthEngineService(options.earthEngine);
-      this.publishEarthEngineState();
-    }
     this.placeSearch = options.placeSearch;
     this.routePlan = options.routePlan;
   }
@@ -980,11 +961,6 @@ export abstract class GeoAgentTools {
 
   /* -------------------------------------------------------- lifecycle */
 
-  /** 运行时更新 Earth Engine 配置并重新发布状态（供宿主面板切换开关用）。 */
-  updateEarthEngineOptions(options: EarthEngineOptions): void {
-    this.earthEngine?.updateOptions(options);
-    this.publishEarthEngineState();
-  }
 
   /**
    * 在任何命令触碰 namespace 之前先解析它。默认 MapLibre 引擎的
@@ -1052,8 +1028,8 @@ export abstract class GeoAgentTools {
 
   /**
    * 构建暴露给模型的全部 Strands 工具：通用地图工具、引擎专属工具
-   * （engineTools()）、以及按宿主开关与配置追加的 JS 代码执行 / Earth Engine
-   * 工具组。各组的 schema/文案/回调组装在 tool-defs.ts（经 ToolDefContext
+   * （engineTools()），以及按宿主开关追加的 JS 代码执行工具。各组的 schema/
+   * 文案/回调组装在 tool-defs.ts（经 ToolDefContext
    * 依赖本类的两个入口），本方法只做条件组装。
    *
    * @returns 工具实例数组
@@ -1067,10 +1043,6 @@ export abstract class GeoAgentTools {
 
     // JS 代码执行类工具：统一受宿主 allowCodeExecution 开关控制。
     if (this.allowCodeExecution()) {
-      // 配置了 Earth Engine 时额外提供 GEE 脚本工具。
-      if (this.earthEngine) {
-        tools.push(buildGeeSnippetTool(ctx));
-      }
       // run_maplibre_script：任意引擎脚本逃生舱（文案按当前引擎生成）。
       tools.push(
         buildScriptTool(ctx, {
@@ -1078,11 +1050,6 @@ export abstract class GeoAgentTools {
           namespaceName: this.scriptNamespaceName(),
         }),
       );
-    }
-
-    // Earth Engine 工具组：仅在构造时配置了 earthEngine 时注册。
-    if (this.earthEngine) {
-      tools.push(...buildGeeToolDefinitions(ctx));
     }
 
     return tools;
@@ -1142,7 +1109,6 @@ export abstract class GeoAgentTools {
       ...this.navigationCommands(),
       ...this.basemapOverlayCommands(),
       ...this.sourceLayerStyleCommands(),
-      ...this.geeCommands(),
       ...this.scriptCommands(),
       ...this.placeSearchCommands(),
       ...this.routingCommands(),
@@ -2003,208 +1969,6 @@ export abstract class GeoAgentTools {
     };
   }
 
-  /** Google Earth Engine 命令：目录检索、初始化、数据集加载、指数计算、图层管理、统计与脚本执行。 */
-  private geeCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
-    return {
-      search_gee_datasets: async (args) => {
-        // 未提供的可选参数传 undefined，交给服务层使用默认值。
-        return this.requireEarthEngine().searchDatasets({
-          query: stringArg(args, "query"),
-          category: stringArg(args, "category") || undefined,
-          data_type: stringArg(args, "data_type") || undefined,
-          source: stringArg(args, "source") || undefined,
-          max_results: args.max_results == null ? undefined : Number(args.max_results),
-          include_community:
-            args.include_community == null ? undefined : Boolean(args.include_community),
-        }, this.activeCommandSignal);
-      },
-      get_gee_dataset_info: async (args) => {
-        const assetId = stringArg(args, "asset_id");
-        if (!assetId) {
-          throw new Error("get_gee_dataset_info requires asset_id.");
-        }
-        // include_community 缺省视为 true：社区目录同样参与检索。
-        return this.requireEarthEngine().getDatasetInfo(
-          assetId,
-          args.include_community == null ? true : Boolean(args.include_community),
-          this.activeCommandSignal,
-        );
-      },
-      summarize_gee_catalog: async (args) => {
-        return this.requireEarthEngine().summarizeCatalog(
-          args.include_community == null ? true : Boolean(args.include_community),
-          this.activeCommandSignal,
-        );
-      },
-      initialize_earth_engine: async (args) => {
-        const result = await this.awaitCommand(this.requireEarthEngine().initialize({
-          oauthClientId: stringArg(args, "oauth_client_id") || undefined,
-          projectId: stringArg(args, "project_id") || undefined,
-          force: Boolean(args.force),
-        }));
-        // 初始化结果（已初始化标志、图层计数）同步到宿主面板状态。
-        this.publishEarthEngineState();
-        return result;
-      },
-      load_gee_dataset: async (args) => {
-        // 三步走：服务层构建 ee 对象 → 渲染登记（换瓦片 URL → overlay →
-        // GEE 服务侧记账 → 缩放）→ 组装结果。
-        const layer = await this.awaitCommand(this.requireEarthEngine().buildDatasetLayer(args));
-        const tileUrl = await this.renderAndRegisterGeeLayer(
-          layer,
-          {
-            composite_method: layer.composite_method,
-            requested_reducer: layer.requested_reducer,
-            rendered_band: layer.rendered_band,
-            bbox: layer.bbox,
-            bounds: layer.bounds,
-            clip: layer.clip,
-          },
-          String(layer.asset_type),
-        );
-        return {
-          success: true,
-          asset_id: layer.asset_id,
-          asset_type: layer.asset_type,
-          layer_name: layer.layer_name,
-          composite_method: layer.composite_method,
-          requested_reducer: layer.requested_reducer,
-          rendered_band: layer.rendered_band,
-          diagnostics: layer.diagnostics,
-          bbox: layer.bbox,
-          bounds: layer.bounds,
-          // 附上等价的 ee JavaScript 片段，方便用户复现 / 移植到 GEE Code Editor。
-          earth_engine_javascript_snippet: this.buildLoadGeeDatasetSnippet(args),
-          vis_params: layer.vis_params,
-          tile_url: tileUrl,
-          clip: layer.clip,
-        };
-      },
-      calculate_gee_normalized_difference: async (args) => {
-        // 服务层负责组合 normalizedDifference 表达式；工具层负责渲染与登记。
-        const layer = await this.awaitCommand(this.requireEarthEngine().buildNormalizedDifferenceLayer(args));
-        const tileUrl = await this.renderAndRegisterGeeLayer(
-          layer,
-          {
-            index_name: layer.index_name,
-            formula: layer.formula,
-            bands: layer.bands,
-            composite_method: layer.composite_method,
-            requested_reducer: layer.requested_reducer,
-            bbox: layer.bbox,
-            bounds: layer.bounds,
-            clip: layer.clip,
-          },
-          "Image",
-        );
-        return {
-          success: true,
-          asset_id: layer.asset_id,
-          asset_type: layer.asset_type,
-          layer_name: layer.layer_name,
-          index_name: layer.index_name,
-          formula: layer.formula,
-          bands: layer.bands,
-          composite_method: layer.composite_method,
-          requested_reducer: layer.requested_reducer,
-          vis_params: layer.vis_params,
-          bbox: layer.bbox,
-          bounds: layer.bounds,
-          tile_url: tileUrl,
-          earth_engine_javascript_snippet: this.buildNormalizedDifferenceSnippet(args),
-          clip: layer.clip,
-        };
-      },
-      list_loaded_gee_layers: async () => {
-        const layers = this.requireEarthEngine().listLoadedLayers();
-        return { count: layers.length, layers };
-      },
-      set_gee_layer_visualization: async (args) => {
-        const result = await this.awaitCommand(this.requireEarthEngine().setLayerVisualization(args));
-        // 按新可视化参数重新生成瓦片并叠加（overlay 名相同则覆盖旧层）。
-        await this.addTileOverlay({
-          kind: "gee",
-          name: result.layer_name,
-          url: result.tile_url,
-        });
-        this.requireEarthEngine().registerLayer({
-          name: result.layer_name,
-          object_type: "EarthEngineObject",
-          vis_params: result.vis_params,
-          tile_url: result.tile_url,
-          source: "earth_engine",
-          eeObject: result.eeObject,
-        });
-        // 新旧图层名不同（另起了 output_layer_name）时注销旧图层，避免重复计数。
-        if (result.source_layer_name !== result.layer_name) {
-          this.requireEarthEngine().unregisterLayer(result.source_layer_name);
-        }
-        this.publishEarthEngineState();
-        return {
-          success: result.success,
-          layer_name: result.layer_name,
-          source_layer_name: result.source_layer_name,
-          vis_params: result.vis_params,
-          tile_url: result.tile_url,
-        };
-      },
-      calculate_gee_layer_statistics: async (args) => {
-        // 统计可能因区域过大 / 像素超限失败：捕获后返回带 hint 的结构化错误，
-        // 让模型能自行降参重试，而不是直接中断对话。
-        try {
-          return await this.awaitCommand(this.requireEarthEngine().calculateLayerStatistics(args));
-        } catch (error) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : String(error),
-            layer_name: stringArg(args, "layer_name"),
-            band: stringArg(args, "band") || null,
-            statistics: stringArg(args, "statistics", "mean"),
-            scale: Number(args.scale ?? 1000),
-            max_pixels: Number(args.max_pixels ?? 100000000),
-            best_effort: args.best_effort !== false,
-            tile_scale: Number(args.tile_scale ?? 4),
-            timeout_seconds: Number(args.timeout_seconds ?? 60),
-            hint: "For large regions, retry with a coarser scale such as 2000 or 5000 meters, or provide a smaller region.",
-          };
-        }
-      },
-      run_gee_javascript_snippet: async (args) => {
-        if (!this.allowCodeExecution()) {
-          throw new Error("Earth Engine JavaScript execution is disabled.");
-        }
-        const code = stringArg(args, "code").trim();
-        // runSnippet 在脚本调用 addLayer 等辅助函数时回调本闭包：
-        // 即时换取瓦片 URL、叠加图层并登记，实现"边执行边渲染"。
-        const signal = this.activeCommandSignal;
-        const result = await this.awaitCommand(this.requireEarthEngine().runSnippet(
-          code,
-          async (eeObject, visParams, name) => {
-            this.assertCommandActive(signal);
-            const tileUrl = await this.awaitCommand(this.requireEarthEngine().getTileUrl(
-              eeObject as never,
-              visParams,
-            ));
-            this.assertCommandActive(signal);
-            await this.addTileOverlay({ name, url: tileUrl, kind: "gee" });
-            this.requireEarthEngine().registerLayer({
-              name,
-              object_type:
-                (eeObject as { constructor?: { name?: string } })?.constructor?.name ??
-                typeof eeObject,
-              vis_params: visParams,
-              tile_url: tileUrl,
-              source: "earth_engine",
-              eeObject,
-            });
-          },
-        ));
-        this.publishEarthEngineState();
-        return { ...result, description: stringArg(args, "description") };
-      },
-    };
-  }
-
   /** 脚本执行命令：任意 MapLibre JavaScript 片段（受权限开关门控）。 */
   private scriptCommands(): Record<string, (args: JsonObject) => Promise<unknown>> {
     return {
@@ -2359,8 +2123,7 @@ export abstract class GeoAgentTools {
   }
 
   /**
-   * 移除一个 overlay（支持 slug 容错匹配）及其全部图层/来源/marker/terrain/sky；
-   * gee 类 overlay 还会同步注销 GEE 服务侧记录。
+   * 移除一个 overlay（支持 slug 容错匹配）及其全部图层/来源/marker/terrain/sky。
    *
    * @param name - overlay 名称（大小写/空格差异经 slug 归一）
    * @returns 是否成功移除
@@ -2407,11 +2170,6 @@ export abstract class GeoAgentTools {
       }
     }
     overlay.marker?.remove();
-    if (overlay.kind === "gee" && overlay.geeLayerName) {
-      // GEE overlay：同步注销服务侧记录并刷新面板状态。
-      this.earthEngine?.unregisterLayer(overlay.geeLayerName);
-      this.publishEarthEngineState();
-    }
     this.overlays.delete(key);
     return true;
   }
@@ -2509,16 +2267,6 @@ export abstract class GeoAgentTools {
     }
   }
 
-  /** 取 Earth Engine 服务；未配置时抛出带指引的错误。 */
-  private requireEarthEngine(): EarthEngineService {
-    if (!this.earthEngine) {
-      throw new Error(
-        "Google Earth Engine tools are disabled. Pass earthEngine configuration when creating GeoAgentControl.",
-      );
-    }
-    return this.earthEngine;
-  }
-
   /**
    * 向宿主 UI（面板状态）发布非对话数据。嵌入大体积负载的工具结果
    * （如截图 PNG data URL）必须走这里，而不是返回给模型 —— 数百 KB 的
@@ -2527,20 +2275,6 @@ export abstract class GeoAgentTools {
   protected publishStateData(data: Record<string, unknown>): void {
     this.assertCommandActive();
     this.onStateDataChange?.(data);
-  }
-
-  /** 把 Earth Engine 当前状态（开关、初始化态、图层数）推送给宿主面板。 */
-  private publishEarthEngineState(): void {
-    if (!this.earthEngine || !this.onStateDataChange) {
-      return;
-    }
-    this.onStateDataChange({
-      earthEngine: {
-        enabled: true,
-        initialized: this.earthEngine.initializedState,
-        layerCount: this.earthEngine.listLoadedLayers().length,
-      },
-    });
   }
 
   /** 把 surface 查询要素压缩成可序列化的普通 Feature（保留 geometry/properties 与 layer 摘要）。 */
@@ -2716,15 +2450,15 @@ export abstract class GeoAgentTools {
 
   /**
    * 添加 raster 瓦片 overlay（source + 单个 raster 图层）并登记。
-   * XYZ raster / raster 底图 / GEE 瓦片三个调用方共享同一条管线，
+   * XYZ raster / raster 底图两个调用方共享同一条管线，
    * 仅 attribution、透明度、插入锚点与记账 kind 有差异。
    */
   private async addTileOverlay(spec: {
     name: string;
     url: string;
-    /** 记账类别：gee 类另存 geeLayerName，basemap 类另存透明度。 */
-    kind: "raster" | "basemap" | "gee";
-    /** attribution；gee 类缺省为 "Google Earth Engine"，其余缺省空串。 */
+    /** 记账类别：basemap 类另存透明度。 */
+    kind: "raster" | "basemap";
+    /** attribution；缺省空串。 */
     attribution?: string;
     /** raster-opacity（默认 1）；basemap 类存进 style 记账供样式切换重放。 */
     opacity?: number;
@@ -2735,7 +2469,7 @@ export abstract class GeoAgentTools {
     this.assertCommandActive();
     const sourceId = this.uniqueSourceId(`${slug(spec.name)}-source`);
     const layerId = this.uniqueLayerBaseId(slug(spec.name), [""]);
-    const attribution = spec.attribution ?? (spec.kind === "gee" ? "Google Earth Engine" : "");
+    const attribution = spec.attribution ?? "";
     this.installOverlay({
       kind: spec.kind,
       name: spec.name,
@@ -2756,56 +2490,7 @@ export abstract class GeoAgentTools {
         beforeId: spec.beneathUserLayers ? this.firstUserOverlayLayerId(spec.name) : undefined,
       }],
       ...(spec.kind === "basemap" ? { style: { opacity: spec.opacity ?? 1 } } : {}),
-      ...(spec.kind === "gee" ? { geeLayerName: spec.name } : {}),
     });
-  }
-
-  /**
-   * 渲染并登记一个 GEE 图层：换取瓦片 URL → 添加地图 overlay → GEE 服务侧
-   * 记账 → 数据带 bbox 时缩放到数据范围 → 广播 Earth Engine 状态。
-   * load_gee_dataset 与 calculate_gee_normalized_difference 共享这条管线；
-   * object_type 与 metadata 由调用方按命令语义给定。
-   *
-   * @returns 换取到的瓦片 URL（调用方组装结果时回显）
-   */
-  private async renderAndRegisterGeeLayer(
-    layer: {
-      layer_name: string;
-      asset_id?: string;
-      asset_type?: string;
-      vis_params: Record<string, unknown>;
-      eeObject: unknown;
-      bbox?: unknown;
-    },
-    metadata: Record<string, unknown>,
-    objectType: string,
-  ): Promise<string> {
-    const ee = this.requireEarthEngine();
-    const tileUrl = await this.awaitCommand(ee.getTileUrl(layer.eeObject as never, layer.vis_params));
-    await this.addTileOverlay({
-      kind: "gee",
-      name: layer.layer_name,
-      url: tileUrl,
-    });
-    this.assertCommandActive();
-    // 注册到 GEE 服务侧记账，供后续可视化调整 / 统计 / 列表使用。
-    ee.registerLayer({
-      name: layer.layer_name,
-      asset_id: layer.asset_id,
-      asset_type: layer.asset_type,
-      object_type: objectType,
-      vis_params: layer.vis_params,
-      tile_url: tileUrl,
-      source: "earth_engine",
-      metadata,
-      eeObject: layer.eeObject,
-    });
-    if (layer.bbox) {
-      // 数据带 bbox 时自动缩放到数据范围。
-      await this.zoomToGeoJsonBounds(layer.bbox as BBox);
-    }
-    this.publishEarthEngineState();
-    return tileUrl;
   }
 
   /** 深拷贝一个规格对象（JSON 往返），避免入参对象被记账持有后遭外部改写。 */
@@ -3316,80 +3001,8 @@ export abstract class GeoAgentTools {
   }
 
   /**
-   * 生成 load_gee_dataset 结果附带的等价 ee JavaScript 片段：按参数重建
-   * asset 构造、时间/空间过滤、reducer 归并与 Map.addLayer 调用，
-   * 便于用户在 GEE Code Editor 中复现。
-   */
-  private buildLoadGeeDatasetSnippet(args: JsonObject): string {
-    const assetId = stringArg(args, "asset_id");
-    const assetType = stringArg(args, "asset_type", "Image");
-    const visParams = buildGeeVisParams({
-      bands: args.bands,
-      min_value: args.min_value,
-      max_value: args.max_value,
-      palette: args.palette,
-      forFeatureCollection: assetType === "FeatureCollection",
-    });
-    const lines = [
-      `const assetId = ${JSON.stringify(assetId)};`,
-      `let layer = ee.${assetType || "Image"}(assetId);`,
-    ];
-    // 仅 ImageCollection 才有时间过滤、空间过滤与归并逻辑。
-    if (assetType === "ImageCollection") {
-      lines.push("let collection = ee.ImageCollection(assetId);");
-      if (args.start_date || args.end_date) {
-        lines.push(
-          `collection = collection.filterDate(${JSON.stringify(args.start_date ?? null)}, ${JSON.stringify(args.end_date ?? null)});`,
-        );
-      }
-      if (args.bbox) {
-        const bbox = parseBbox(args.bbox);
-        if (bbox) {
-          lines.push(
-            `collection = collection.filterBounds(ee.Geometry.Rectangle(${JSON.stringify(bbox)}));`,
-          );
-        }
-      }
-      // reducer 生成对应归并代码；mosaic 直接调 mosaic()，mode 需要 ee.Reducer。
-      const reducer = stringArg(args, "reducer", "mosaic");
-      lines.push(
-        reducer === "mosaic"
-          ? "layer = collection.mosaic();"
-          : reducer === "mode"
-            ? "layer = collection.reduce(ee.Reducer.mode());"
-            : `layer = collection.${reducer}();`,
-      );
-    }
-    lines.push(
-      `Map.addLayer(layer, ${JSON.stringify(visParams)}, ${JSON.stringify(stringArg(args, "layer_name", assetId.split("/").at(-1) ?? assetId))});`,
-    );
-    return lines.join("\n");
-  }
-
-  /** 生成归一化差异指数计算的等价 ee JavaScript 片段（normalizedDifference + rename）。 */
-  private buildNormalizedDifferenceSnippet(args: JsonObject): string {
-    const assetId = stringArg(args, "asset_id");
-    const indexName = stringArg(args, "index_name", "NDVI") || "ND";
-    const positiveBand = stringArg(args, "positive_band");
-    const negativeBand = stringArg(args, "negative_band");
-    // 归一化指数取值范围是 [-1, 1]，可视化参数缺省按此设定。
-    const visParams = buildGeeVisParams({
-      bands: indexName,
-      min_value: args.min_value ?? -1,
-      max_value: args.max_value ?? 1,
-      palette: args.palette,
-    });
-    return [
-      `const assetId = ${JSON.stringify(assetId)};`,
-      `const source = ee.Image(assetId);`,
-      `const image = source.normalizedDifference([${JSON.stringify(positiveBand)}, ${JSON.stringify(negativeBand)}]).rename(${JSON.stringify(indexName)});`,
-      `Map.addLayer(image, ${JSON.stringify(visParams)}, ${JSON.stringify(stringArg(args, "layer_name", `${assetId.split("/").at(-1) ?? assetId} ${indexName}`))});`,
-    ].join("\n");
-  }
-
-  /**
    * change_basemap 之后重放全部用户 overlay：setStyle 会清空旧 style 的所有
-   * 图层，各类 overlay 按各自类别重建（geojson/raster/basemap/gee 重走添加
+   * 图层，各类 overlay 按各自类别重建（geojson/raster/basemap 重走添加
    * 流程，marker 重新 addTo，native 按记录的规格重放）。单个 overlay 恢复
    * 失败后继续恢复其余图层，并把失败详情返回给调用方。
    */
@@ -3430,13 +3043,6 @@ export abstract class GeoAgentTools {
             attribution: overlay.attribution,
             // 底图的透明度存在 style.opacity 里，重放时按它恢复。
             opacity: Number(overlay.style?.opacity ?? 1),
-          });
-        } else if (overlay.kind === "gee" && overlay.url) {
-          await this.addTileOverlay({
-            kind: "gee",
-            name: overlay.name,
-            url: overlay.url,
-            attribution: overlay.attribution,
           });
         } else if (overlay.kind === "marker" && overlay.marker) {
           // marker 实例还在内存里：直接重新挂到新地图即可。

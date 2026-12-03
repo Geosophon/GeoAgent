@@ -49,12 +49,6 @@ const EXAMPLES: ExampleLink[] = [
     tags: ['MapLibre', 'React'],
   },
   {
-    href: './examples/earth-engine/index.html',
-    titleKey: 'earthEngineTitle',
-    descKey: 'earthEngineDesc',
-    tags: ['Earth Engine', 'OAuth'],
-  },
-  {
     href: './examples/leaflet/index.html',
     titleKey: 'leafletTitle',
     descKey: 'leafletDesc',

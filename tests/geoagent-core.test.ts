@@ -423,21 +423,6 @@ describe('GeoAgentCore status', () => {
     mapContext.cleanup();
   });
 
-  it('reports the earth engine status from options and project id', () => {
-    // Without Earth Engine options there are no credentials at all.
-    const core = new GeoAgentCore();
-    expect(core.getEarthEngineStatusText()).toContain('OAuth Client ID');
-
-    const eeCore = new GeoAgentCore({ earthEngine: { oauthClientId: 'client' } });
-    expect(eeCore.getEarthEngineStatusText()).toContain('project ID');
-    eeCore.setEarthEngineSettings({ projectId: 'my-project' });
-    expect(
-      sessionStorage.getItem('web-geoagent.earthEngine.projectId'),
-    ).toBe('my-project');
-    expect(eeCore.getEarthEngineStatusText()).toContain('configured');
-    eeCore.dispose();
-    core.dispose();
-  });
 
   it('dispose clears listeners and aborts the run state', () => {
     const core = new GeoAgentCore();
