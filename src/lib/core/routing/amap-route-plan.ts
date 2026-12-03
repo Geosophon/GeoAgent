@@ -37,7 +37,8 @@ export const AMAP_TRANSIT_URL = 'https://restapi.amap.com/v3/direction/transit/i
 
 const PI = Math.PI;
 const GCJ_A = 6378245;
-const GCJ_EE = 0.00669342162296594323;
+// 偏心率平方：Number 只能精确表示 17 位有效数字，末位截断不影响 GCJ-02 精度。
+const GCJ_EE = 0.00669342162296594;
 
 function outOfChina(lon: number, lat: number): boolean {
   return lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271;
