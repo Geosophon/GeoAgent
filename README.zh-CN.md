@@ -6,7 +6,7 @@
 内嵌一个 Strands TypeScript agent，可以通过专用的浏览器工具查看并操作当前
 地图；同一核心还可通过兼容 shim attach 到 Leaflet、OpenLayers 与 ArcGIS Maps SDK 地图（MapView / SceneView）。
 
-[![npm version](https://img.shields.io/npm/v/GeoAgent.svg)](https://www.npmjs.com/package/GeoAgent)
+[![npm version](https://img.shields.io/npm/v/GeoAgent.svg)](https://www.npmjs.com/package/geoagent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ## 架构总览
@@ -38,12 +38,12 @@
 ## 安装
 
 ```bash
-npm install GeoAgent maplibre-gl
+npm install geoagent maplibre-gl
 ```
 
 `maplibre-gl` 是**可选** peer 依赖：它只是默认引擎的命名空间，在第一次工具
 调用时才被惰性加载。Leaflet 与 OpenLayers 宿主在运行时永远不会加载它，可以
-只安装自己用到的包（如 `npm install GeoAgent leaflet`）。注意：多数
+只安装自己用到的包（如 `npm install geoagent leaflet`）。注意：多数
 bundler 在构建期仍会静态解析这条惰性 `import("maplibre-gl")`——如果构建时
 报告找不到该模块，把它加为 dev 依赖或标记为 external 即可。
 
@@ -51,9 +51,9 @@ bundler 在构建期仍会静态解析这条惰性 `import("maplibre-gl")`——
 
 ```typescript
 import maplibregl from "maplibre-gl";
-import { GeoAgentControl } from "GeoAgent";
+import { GeoAgentControl } from "geoagent";
 import "maplibre-gl/dist/maplibre-gl.css";
-import "GeoAgent/style.css";
+import "geoagent/style.css";
 
 const map = new maplibregl.Map({
   container: "map",
@@ -83,9 +83,9 @@ import maplibregl, { type Map } from "maplibre-gl";
 import {
   GeoAgentControlReact,
   useGeoAgentState,
-} from "GeoAgent/react";
+} from "geoagent/react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import "GeoAgent/style.css";
+import "geoagent/style.css";
 
 function App() {
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -132,8 +132,8 @@ React 组件（供应商下拉、可折叠设置、对话日志、提示词表�
 交给它；无头核心会自动创建并在卸载时销毁：
 
 ```tsx
-import { GeoAgentPanel } from "GeoAgent/react";
-import "GeoAgent/style.css";
+import { GeoAgentPanel } from "geoagent/react";
+import "geoagent/style.css";
 
 <GeoAgentPanel map={map} collapsed={false} title="GeoAgent" showCollapseButton={false} />;
 ```
@@ -144,8 +144,8 @@ attach 地图，并在地图实例变化时重新 attach。若要自行控制生
 prop 传入——此时面板不会替你销毁它：
 
 ```tsx
-import { GeoAgentCore } from "GeoAgent";
-import { GeoAgentPanel } from "GeoAgent/react";
+import { GeoAgentCore } from "geoagent";
+import { GeoAgentPanel } from "geoagent/react";
 
 const core = new GeoAgentCore({ title: "GeoAgent", locale: "zh-CN" });
 <GeoAgentPanel core={core} map={map} showCollapseButton={false} />;
@@ -158,7 +158,7 @@ const core = new GeoAgentCore({ title: "GeoAgent", locale: "zh-CN" });
   `GeoAgentControl` 提供。
 - 面板按钮为 发送 / 取消 / 复制 Markdown。`GeoAgentCore` 仍暴露
   `clearConversation()`，宿主可自行实现清空入口。
-- 样式随包内唯一的 `GeoAgent/style.css` 导出分发：Tailwind
+- 样式随包内唯一的 `geoagent/style.css` 导出分发：Tailwind
   工具类编译时不含 preflight（全局不会泄漏任何重置样式），设计令牌使用
   `--geoagent-*` 前缀变量。
 - **相对早期版本的破坏性变更：** 厂商直连 provider（OpenAI Responses、
@@ -166,7 +166,7 @@ const core = new GeoAgentCore({ title: "GeoAgent", locale: "zh-CN" });
   `GeoAgentProviderId` 现为 `'openai-compatible' | 'anthropic-compatible'`，
   默认 provider 为 `openai-compatible`；随 Amazon Bedrock 一并移除，
   `GeoAgentState.bedrockRegion` 已删除；包名由 `maplibre-gl-geoagent` 更名为
-  `GeoAgent`——默认 `storagePrefix` 变为 `GeoAgent`，此前保存在
+  `geoagent`——默认 `storagePrefix` 变为 `geoagent`，此前保存在
   `geoagent.maplibre.*` 下的 sessionStorage 键不再被读取（用户需重新输入一次
   API key）。
 
@@ -287,8 +287,8 @@ paint，用贪心像素网格聚类实现 `cluster: true` 的 source）。
 
 ```javascript
 import L from 'leaflet';
-import { GeoAgentControl, addGeoAgentToLeafletMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToLeafletMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 import 'leaflet/dist/leaflet.css';
 
 const map = L.map('map').setView([39.8283, -98.5795], 4);
@@ -347,8 +347,8 @@ import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
 import { Style, Fill, Stroke, Circle as CircleStyle, Text } from 'ol/style';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
-import { GeoAgentControl, addGeoAgentToOpenLayersMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToOpenLayersMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 import 'ol/ol.css';
 
 const map = new Map({
@@ -424,8 +424,8 @@ import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
 import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
 import TextSymbol from '@arcgis/core/symbols/TextSymbol';
 import PictureMarkerSymbol from '@arcgis/core/symbols/PictureMarkerSymbol';
-import { GeoAgentControl, addGeoAgentToArcGISMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToArcGISMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 
 const view = new MapView({
   container: 'viewDiv',
@@ -457,7 +457,7 @@ addGeoAgentToArcGISMap(agent, view, { position: 'top-left' });
 `EventTarget.prototype.when(type)`，与本库无关），然后传入元素或其 `.view`：
 
 ```javascript
-import { waitForArcGISComponent } from 'GeoAgent';
+import { waitForArcGISComponent } from 'geoagent';
 
 const mapEl = document.querySelector('arcgis-map');
 const view = await waitForArcGISComponent(mapEl);

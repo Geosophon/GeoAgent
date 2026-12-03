@@ -7,7 +7,7 @@ MapLibre's `IControl` interface and embeds a Strands TypeScript agent that can
 inspect and operate on the live map through dedicated browser tools; the same
 core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / SceneView) via compatibility shims.
 
-[![npm version](https://img.shields.io/npm/v/GeoAgent.svg)](https://www.npmjs.com/package/GeoAgent)
+[![npm version](https://img.shields.io/npm/v/GeoAgent.svg)](https://www.npmjs.com/package/geoagent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ## Architecture
@@ -39,13 +39,13 @@ core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / S
 ## Installation
 
 ```bash
-npm install GeoAgent maplibre-gl
+npm install geoagent maplibre-gl
 ```
 
 `maplibre-gl` is an **optional** peer dependency: it is the default engine's
 namespace, imported lazily on the first tool call. Leaflet and OpenLayers
 hosts never load it at runtime and can install only what they use (e.g.
-`npm install GeoAgent leaflet`). Note that most bundlers still statically
+`npm install geoagent leaflet`). Note that most bundlers still statically
 resolve the lazy `import("maplibre-gl")` at build time — if your bundler
 reports it as missing, add it as a dev dependency or mark it external.
 
@@ -53,9 +53,9 @@ reports it as missing, add it as a dev dependency or mark it external.
 
 ```typescript
 import maplibregl from "maplibre-gl";
-import { GeoAgentControl } from "GeoAgent";
+import { GeoAgentControl } from "geoagent";
 import "maplibre-gl/dist/maplibre-gl.css";
-import "GeoAgent/style.css";
+import "geoagent/style.css";
 
 const map = new maplibregl.Map({
   container: "map",
@@ -85,9 +85,9 @@ import maplibregl, { type Map } from "maplibre-gl";
 import {
   GeoAgentControlReact,
   useGeoAgentState,
-} from "GeoAgent/react";
+} from "geoagent/react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import "GeoAgent/style.css";
+import "geoagent/style.css";
 
 function App() {
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -135,8 +135,8 @@ anywhere — a sidebar, a docked column, or a portal — and hand it the map; th
 headless core is created and disposed for you:
 
 ```tsx
-import { GeoAgentPanel } from "GeoAgent/react";
-import "GeoAgent/style.css";
+import { GeoAgentPanel } from "geoagent/react";
+import "geoagent/style.css";
 
 <GeoAgentPanel map={map} collapsed={false} title="GeoAgent" showCollapseButton={false} />;
 ```
@@ -148,8 +148,8 @@ instance changes. To control the lifecycle yourself, construct a
 it via the `core` prop — the panel then never disposes it:
 
 ```tsx
-import { GeoAgentCore } from "GeoAgent";
-import { GeoAgentPanel } from "GeoAgent/react";
+import { GeoAgentCore } from "geoagent";
+import { GeoAgentPanel } from "geoagent/react";
 
 const core = new GeoAgentCore({ title: "GeoAgent", locale: "en" });
 <GeoAgentPanel core={core} map={map} showCollapseButton={false} />;
@@ -162,7 +162,7 @@ Notes:
   `GeoAgentControl` still provides the floating, resizable panel.
 - Panel buttons are Send / Cancel / Copy Markdown. `GeoAgentCore`
   still exposes `clearConversation()` for hosts that want a clear affordance.
-- Styles ship inside the package's single `GeoAgent/style.css`
+- Styles ship inside the package's single `geoagent/style.css`
   export: Tailwind utilities compiled without preflight (no global resets leak
   into your page) and design tokens under `--geoagent-*` prefixed variables.
 - **Breaking change vs earlier releases:** the vendor-direct providers
@@ -171,7 +171,7 @@ Notes:
   `'openai-compatible' | 'anthropic-compatible'` and the default provider is
   `openai-compatible`. `GeoAgentState.bedrockRegion` was removed together with
   Amazon Bedrock, and the package was renamed from `maplibre-gl-geoagent` to
-  `GeoAgent` — the default `storagePrefix` is now `GeoAgent`, so
+  `geoagent` — the default `storagePrefix` is now `geoagent`, so
   previously saved `geoagent.maplibre.*` sessionStorage keys are no longer read
   (users re-enter their API key once).
 
@@ -302,8 +302,8 @@ pixel-grid clustering for `cluster: true` sources).
 
 ```javascript
 import L from 'leaflet';
-import { GeoAgentControl, addGeoAgentToLeafletMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToLeafletMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 import 'leaflet/dist/leaflet.css';
 
 const map = L.map('map').setView([39.8283, -98.5795], 4);
@@ -368,8 +368,8 @@ import VectorSource from 'ol/source/Vector';
 import GeoJSON from 'ol/format/GeoJSON';
 import { Style, Fill, Stroke, Circle as CircleStyle, Text } from 'ol/style';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
-import { GeoAgentControl, addGeoAgentToOpenLayersMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToOpenLayersMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 import 'ol/ol.css';
 
 const map = new Map({
@@ -453,8 +453,8 @@ import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
 import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
 import TextSymbol from '@arcgis/core/symbols/TextSymbol';
 import PictureMarkerSymbol from '@arcgis/core/symbols/PictureMarkerSymbol';
-import { GeoAgentControl, addGeoAgentToArcGISMap } from 'GeoAgent';
-import 'GeoAgent/dist/geoagent.css';
+import { GeoAgentControl, addGeoAgentToArcGISMap } from 'geoagent';
+import 'geoagent/dist/geoagent.css';
 
 const view = new MapView({
   container: 'viewDiv',
@@ -488,7 +488,7 @@ element inherits the native `EventTarget.prototype.when(type)`, which is
 unrelated), then pass the element or its `.view`:
 
 ```javascript
-import { waitForArcGISComponent } from 'GeoAgent';
+import { waitForArcGISComponent } from 'geoagent';
 
 const mapEl = document.querySelector('arcgis-map');
 const view = await waitForArcGISComponent(mapEl);

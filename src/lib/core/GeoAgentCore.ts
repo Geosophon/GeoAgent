@@ -39,7 +39,7 @@ import { parsePersistedConversation, serializeConversationEntries } from './conv
 export { codeExecutionPrompt, engineCapabilityPrompt } from './prompts';
 
 /** sessionStorage 键的默认前缀。 */
-const DEFAULT_STORAGE_PREFIX = 'GeoAgent';
+const DEFAULT_STORAGE_PREFIX = 'geoagent';
 /** 会话持久化的容量上限（条目数），超出时丢弃最旧的条目。 */
 const PERSISTED_CONVERSATION_LIMIT = 200;
 /** 会话持久化写入的防抖间隔（毫秒），合并流式输出期间的密集更新。 */
