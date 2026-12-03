@@ -51,8 +51,8 @@ function LeafletExample() {
     // 经由 leaflet-engine 兼容 shim 执行（mapEngine: { kind: "leaflet" }）。
     const mapInstance = L.map(mapContainer.current, {
       // 全球初始范围：加载时整个世界都在视野内。
-      center: [12, 10],
-      zoom: 2,
+      center: [30, 121], // 上海附近
+      zoom: 4,
     });
 
     // OSM 标准瓦片作为底图，最大缩放 19 级并标注 OpenStreetMap 版权信息。

@@ -100,9 +100,9 @@ function OpenLayersExample() {
       ],
       view: new View({
         // 全球初始范围：加载时整个世界都在视野内。
-        // 经纬度 [10, 12] 转成 OpenLayers 默认的 EPSG:3857 投影坐标。
-        center: fromLonLat([10, 12]),
-        zoom: 2,
+        // 经纬度 [30, 121] 转成 OpenLayers 默认的 EPSG:3857 投影坐标。
+        center: fromLonLat([121, 30]), // 上海附近
+        zoom: 4,
       }),
     });
     // 地图创建完成后立即更新 state，触发 GeoAgentPanel 渲染。

@@ -44,7 +44,7 @@ const locale = resolveExamplesLocale();
 const llm = readLlmEnvConfig();
 const mvtUrl = 'https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf';
 // 从瓦片 14/8299/5634 的南侧斜看巴黎，便于观察建筑侧面。
-const initialCamera = { longitude: 2.36206, latitude: 48.8808, z: 620 };
+const initialCamera = { longitude: 121.206, latitude: 30.808, z: 620 };
 const initialTilt = 58;
 applyExamplePageLocale(locale, {
   en: 'web-geoagent - ArcGIS Scene Example',
