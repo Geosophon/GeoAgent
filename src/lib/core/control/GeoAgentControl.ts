@@ -3,9 +3,8 @@
  * 浮动聊天面板（切换按钮、设置区、聊天日志、拖拽手柄），并把全部用户交互
  * 转发给核心。配置、agent 与会话均由 core 持有。
  */
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import type { IControl, Map as MapLibreMap } from 'maplibre-gl';
+import { renderMarkdownToSafeHtml } from '../../utils/markdown';
 import { GeoAgentCore } from '../GeoAgentCore';
 import type { GeoAgentMapKind } from '../map-binding';
 import { resolveMapContainer } from '../map-container';
@@ -927,22 +926,11 @@ export class GeoAgentControl implements IControl {
     }
   }
 
-  /** 把 markdown 渲染为经过净化的 HTML：marked 转换 + DOMPurify 白名单过滤。 */
+  /** 把 markdown 渲染为经过净化的 HTML：与 React 面板共用同一份消毒实现。 */
   private renderAssistantMarkdown(element: HTMLElement, markdown: string): void {
-    const html = marked(markdown || '', {
-      async: false,
-      breaks: false,
-      gfm: true,
-    });
-    // 模型输出不可信，仅保留 HTML profile 允许的标签/属性。
-    element.innerHTML = DOMPurify.sanitize(html, {
-      USE_PROFILES: { html: true },
-    });
-    // 链接统一新窗口打开并加 noopener/noreferrer，防 reverse tabnabbing。
-    for (const link of element.querySelectorAll('a')) {
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    }
+    // 模型输出不可信：marked 转换 + DOMPurify 白名单过滤 + 链接加固
+    // （target=_blank / rel=noopener noreferrer）全部在共享模块内完成。
+    element.innerHTML = renderMarkdownToSafeHtml(markdown);
   }
 
   // ------------------------------------------------------------- 控件刷新

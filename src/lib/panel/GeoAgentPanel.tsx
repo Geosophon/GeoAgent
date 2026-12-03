@@ -46,7 +46,7 @@ import {
 } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../ui/utils';
-import { renderMarkdownToSafeHtml } from './markdown';
+import { renderMarkdownToSafeHtml } from '../utils/markdown';
 
 interface PanelOptions extends Omit<GeoAgentControlOptions, 'mapEngine'> {
   onStateChange?: (state: GeoAgentState) => void;

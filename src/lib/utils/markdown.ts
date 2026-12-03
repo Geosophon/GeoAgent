@@ -2,8 +2,9 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 
 /**
- * 将 markdown 渲染为经过 DOMPurify 消毒的安全 HTML。供 React 面板共用；
- * 原生控件（vanilla control）保留其内联副本，以保证行为逐字节一致。
+ * 将 markdown 渲染为经过 DOMPurify 消毒的安全 HTML。命令式控件
+ * （GeoAgentControl）与 React 面板（GeoAgentPanel）共用这一份实现，
+ * 保证两条渲染路径的净化行为逐字节一致。
  * 通过 `afterSanitizeAttributes` 钩子把每个链接加固为在新标签页中安全打开
  * （命令式控件在渲染后会应用相同的加固逻辑）。
  */
