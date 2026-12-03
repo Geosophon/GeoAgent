@@ -368,6 +368,9 @@ export function GeoAgentPanel({
           : { text: core.translate('noteModelsLoaded', { count: list.length }), kind: 'success' },
       );
     } catch (error) {
+      // 兜底防线：中止（dispose/配置失效/组件卸载）不是错误，绝不把
+      // AbortError 当加载失败展示给用户。
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       if (!isCurrent()) return;
       setModels([]);
       setNote({ text: error instanceof Error ? error.message : String(error), kind: 'error' });

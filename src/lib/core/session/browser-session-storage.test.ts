@@ -27,6 +27,18 @@ describe('BrowserSessionStorage', () => {
     expect([...out!]).toEqual([...data]);
   });
 
+  it('write/read round-trips multi-chunk payloads (base64 encode past parameter limits)', async () => {
+    const store = new BrowserSessionStorage(memoryArea(), 'pfx');
+    // 覆盖多个 4096 分块（含非整块尾部），验证 toBase64 分块转换的边界。
+    const data = new Uint8Array(70_000);
+    for (let i = 0; i < data.length; i += 1) data[i] = (i * 7 + 13) % 256;
+    await store.write('big', data);
+    const out = await store.read('big');
+    expect(out).not.toBeNull();
+    expect(out!.length).toBe(data.length);
+    expect(out).toEqual(data);
+  });
+
   it('read returns null for missing keys and corrupt base64', async () => {
     const area = memoryArea();
     const store = new BrowserSessionStorage(area, 'pfx');

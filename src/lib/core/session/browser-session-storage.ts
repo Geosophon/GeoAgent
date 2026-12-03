@@ -19,7 +19,9 @@ export interface WebStorageArea {
 /** Uint8Array → base64：分块转换，避免大快照撑爆 call stack。 */
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
-  const chunk = 0x8000;
+  // 4096 个参数的展开调用远低于各引擎的参数数量上限（原 0x8000=32768 已
+  // 逼近部分实现边界），大快照（数 MB）也能安全转换。
+  const chunk = 0x1000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }

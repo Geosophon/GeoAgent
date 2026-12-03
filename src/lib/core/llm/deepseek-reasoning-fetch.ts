@@ -203,7 +203,6 @@ function settleSseAccumulator(acc: SseAccumulator): { reasoning: string; content
 function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, unknown> {
   const messages = body['messages'];
   if (!Array.isArray(messages)) return body;
-  let changed = false;
   for (const message of messages) {
     if (!message || typeof message !== 'object') continue;
     const record = message as Record<string, unknown>;
@@ -224,11 +223,14 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
     }
     if (reasoning !== undefined) {
       record['reasoning_content'] = reasoning;
-      changed = true;
     }
   }
   // 兜底：即使前面的消息按签名命中了，最后一条 assistant 仍可能漏掉
   // （签名差异或流未正常收尾）——DeepSeek 要求的是它必须带 reasoning。
+  // 只对「工具循环里的回放」兜底：最后一条 assistant 带 tool_calls，或
+  // 其后紧跟 tool 结果消息。普通重放（如会话恢复后回显更早的纯文本
+  // assistant 消息）不属于工具循环，把上一轮的 reasoning 贴上去反而可能
+  // 触发新的 400 或污染思考上下文。
   if (!latestReasoning) return body;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
@@ -236,13 +238,14 @@ function injectReasoningIntoBody(body: Record<string, unknown>): Record<string, 
     const record = message as Record<string, unknown>;
     if (record['role'] !== 'assistant') continue;
     if (record['reasoning_content'] !== undefined) break; // 已有则不动。
-    // 没有任何缓存可回填时也补空串：DeepSeek 要求带 tools 的请求里
-    // 每条 assistant 消息都必须携带 reasoning_content 字段。
+    const next = messages[i + 1] as Record<string, unknown> | undefined;
+    const inToolLoop = record['tool_calls'] !== undefined ||
+      next?.['role'] === 'tool';
+    if (!inToolLoop) break;
     record['reasoning_content'] = latestReasoning;
-    changed = true;
     break;
   }
-  return changed ? body : body;
+  return body;
 }
 
 /**

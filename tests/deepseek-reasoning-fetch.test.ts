@@ -107,8 +107,38 @@ describe('withDeepSeekReasoningPassback', () => {
     });
 
     const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
-    // 签名未命中，但兜底逻辑会把最近一轮 reasoning 注入最后一条 assistant。
+    // 签名未命中，但兜底逻辑会把最近一轮 reasoning 注入工具循环里的 assistant。
     expect(messages[0]['reasoning_content']).toBe('先查图层再画缓冲区');
+  });
+
+  it('does not blind-inject latest reasoning into plain (non tool-loop) replays', async () => {
+    clearDeepSeekReasoningCacheForTest();
+    let capturedBody: unknown;
+    const wrapped = withDeepSeekReasoningPassback((async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(sseStream(SSE_EVENTS), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof fetch);
+
+    await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-chat', messages: [] }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // 会话恢复后的普通重放：纯文本 assistant，无 tool_calls，后面也没有
+    // tool 结果——不属于工具循环，兜底注入不应命中。
+    await wrapped('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'deepseek-chat',
+        messages: [{ role: 'assistant', content: '别的回答' }],
+      }),
+    });
+    const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
+    expect(messages[0]['reasoning_content']).toBeUndefined();
   });
 
   it('enables passback for deepseek model names behind generic proxies', async () => {
@@ -138,7 +168,13 @@ describe('withDeepSeekReasoningPassback', () => {
 
     await wrapped(proxyChat, {
       method: 'POST',
-      body: JSON.stringify({ model: 'deepseek-chat', messages: [{ role: 'assistant', content: 'ok' }] }),
+      body: JSON.stringify({
+        model: 'deepseek-chat',
+        messages: [
+          { role: 'assistant', content: 'ok', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'x', arguments: '1' } }] },
+          { role: 'tool', tool_call_id: 'c1', content: 'done' },
+        ],
+      }),
     });
     const messages = (capturedBody as { messages: Array<Record<string, unknown>> }).messages;
     expect(messages[0]['reasoning_content']).toBe('代理链路也注入');
