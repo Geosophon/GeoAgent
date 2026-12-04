@@ -487,7 +487,7 @@ export function GeoAgentPanel({
     <div
       data-testid="geoagent-panel"
       className={cn(
-        'bg-background text-foreground flex h-full min-h-0 w-full flex-col overflow-hidden text-[13px]',
+        'geoagent-react-panel bg-background text-foreground flex h-full min-h-0 w-full flex-col overflow-hidden text-[13px]',
         className,
       )}
       style={{ width: `${panelWidth}px` }}
@@ -763,7 +763,7 @@ export function GeoAgentPanel({
         ref={logRef}
         data-testid="geoagent-log"
         aria-live="polite"
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        className="geoagent-chat-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2"
       >
         {entries.map((entry) => (
           <ConversationEntryView
