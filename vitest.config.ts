@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { existsSync } from 'node:fs';
 import { resolve } from 'path';
 
 export default defineConfig({
@@ -13,7 +14,7 @@ export default defineConfig({
     server: { deps: { inline: ['@copilotkit/react-core'] } },
     globals: true,
     environment: 'jsdom',
-    setupFiles: ['./tests/setup.ts'],
+    setupFiles: existsSync(new URL('./tests/setup.ts', import.meta.url)) ? ['./tests/setup.ts'] : [],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

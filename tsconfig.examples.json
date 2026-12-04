@@ -1,6 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "files": ["tests/types/map-binding.tsx"],
-  "include": ["src", "examples"],
-  "exclude": ["node_modules", "dist", "dist-examples", "tests"]
+  "include": ["src", "examples", "tests/types/map-binding.tsx"],
+  "exclude": ["node_modules", "dist", "dist-examples"]
 }

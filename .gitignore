@@ -25,6 +25,7 @@ dist-ssr
 *.sw?
 
 # Testing
+/tests/
 coverage
 
 # Build
