@@ -166,7 +166,7 @@ describe('GeoAgentPanel configuration flow', () => {
     cleanup();
   });
 
-  it('keeps the prompt enabled while running and refocuses it after the run', async () => {
+  it('switches send to cancel during a run and preserves the next draft', async () => {
     sessionStorage.setItem('geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
     sessionStorage.setItem('geoagent.model.openai-compatible', 'local-model');
     const { map, cleanup } = createMockMap();
@@ -193,22 +193,33 @@ describe('GeoAgentPanel configuration flow', () => {
     );
 
     const prompt = screen.getByTestId('geoagent-prompt') as HTMLTextAreaElement;
+    expect(screen.queryByTestId('geoagent-cancel')).toBeNull();
     prompt.focus();
     fireEvent.change(prompt, { target: { value: 'Zoom' } });
-    fireEvent.keyDown(prompt, { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('geoagent-send'));
     await waitFor(() => {
       expect(screen.getByTestId('geoagent-status').textContent).toBe('Running');
     });
     // 运行期间输入框保持可用，不会被 disabled 打断编辑。
     expect(prompt.disabled).toBe(false);
+    expect(screen.queryByTestId('geoagent-send')).toBeNull();
+    fireEvent.change(prompt, { target: { value: 'Next draft' } });
+    fireEvent.keyDown(prompt, { key: 'Enter' });
+    expect(prompt.value).toBe('Next draft');
+    const cancel = screen.getByTestId('geoagent-cancel') as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(cancel);
+    expect(cancel.disabled).toBe(true);
     // 模拟焦点被移走（如用户点了 Send 按钮后按钮被禁用）。
     prompt.blur();
     expect(document.activeElement).not.toBe(prompt);
 
     release();
     await waitFor(() => {
-      expect(screen.getByTestId('geoagent-status').textContent).toBe('Ready');
+      expect(screen.getByTestId('geoagent-status').textContent).toBe('Cancelled');
     });
+    expect(screen.queryByTestId('geoagent-cancel')).toBeNull();
+    expect((screen.getByTestId('geoagent-send') as HTMLButtonElement).disabled).toBe(false);
     expect(document.activeElement).toBe(prompt);
     cleanup();
   });
@@ -278,7 +289,7 @@ describe('GeoAgentPanel conversation flow', () => {
     cleanup();
   });
 
-  it('copies the conversation as markdown', async () => {
+  it('copies each message from its own toolbar', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -298,16 +309,16 @@ describe('GeoAgentPanel conversation flow', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getAllByTestId('geoagent-entry').length).toBe(1);
-    });
-    fireEvent.click(screen.getByTestId('geoagent-copy'));
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(writeText).toHaveBeenCalledWith(
-      '## System\n\nBrowser-only Strands agent ready (MapLibre).',
-    );
-    expect(screen.getByTestId('geoagent-status').textContent).toBe('Copied');
+    expect(screen.queryByTestId('copilot-copy-button')).toBeNull();
+    const prompt = screen.getByTestId('geoagent-prompt');
+    fireEvent.change(prompt, { target: { value: 'Zoom to Wuhan' } });
+    fireEvent.click(screen.getByTestId('geoagent-send'));
+    const assistantCopy = await screen.findByTestId('copilot-copy-button');
+    fireEvent.click(assistantCopy);
+    fireEvent.click(screen.getByTestId('copilot-user-copy-button'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenNthCalledWith(1, 'Hello answer');
+    expect(writeText).toHaveBeenNthCalledWith(2, 'Zoom to Wuhan');
     cleanup();
   });
 

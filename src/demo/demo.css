@@ -5,8 +5,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
-.geoagent-actions,
-.geoagent-panel-actions {
+.geoagent-actions {
   justify-content: flex-end;
 }
 

@@ -57,29 +57,30 @@
   --color-ring: var(--geoagent-ring);
 }
 
-.geoagent-copilot-textarea {
-  display: block;
-  width: 100%;
-  min-height: 4rem;
-  margin-top: 0.25rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--geoagent-input);
-  border-radius: var(--geoagent-radius);
-  font-size: 0.875rem;
+.geoagent-copilot-composer > div {
+  padding-inline: 0;
 }
 
-.geoagent-copilot-textarea:focus-visible {
+.geoagent-copilot-composer .copilotKitInput:focus-within {
   outline: 2px solid var(--geoagent-ring);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .geoagent-copilot-textarea:disabled {
   opacity: 0.6;
 }
 
-.geoagent-copilot-send {
-  width: auto;
-  padding-inline: 0.75rem;
+@media (hover: hover) {
+  .geoagent-message .geoagent-message-toolbar {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .geoagent-message:hover .geoagent-message-toolbar,
+  .geoagent-message:focus-within .geoagent-message-toolbar {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* Assistant entries rendered through the sanitized markdown pipeline. */

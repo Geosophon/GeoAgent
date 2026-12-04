@@ -14,9 +14,7 @@ import {
 } from '@copilotkit/react-core/v2';
 import {
   ChevronDownIcon,
-  CopyIcon,
   RefreshCwIcon,
-  SquareIcon,
   XIcon,
 } from 'lucide-react';
 import { GeoAgentCore } from '../core/GeoAgentCore';
@@ -104,15 +102,17 @@ function AssistantMarkdown({ content }: { content: string }) {
 const ConversationEntryView = memo(function ConversationEntryView({
   entry,
   roleLabel,
+  copyLabel,
 }: {
   entry: GeoAgentConversationEntry;
   roleLabel: string;
+  copyLabel: string;
 }) {
   return (
     <div
       data-testid="geoagent-entry"
       data-role={entry.role}
-      className="border-border/70 border-b py-2 last:border-b-0 last:pb-0"
+      className="geoagent-message border-border/70 border-b py-2 last:border-b-0 last:pb-0"
     >
       <div className="text-muted-foreground mb-0.5 text-[11px] font-extrabold tracking-wide uppercase">
         {roleLabel}
@@ -122,14 +122,16 @@ const ConversationEntryView = memo(function ConversationEntryView({
           message={{ id: entry.id, role: 'user', content: entry.content }}
           className="cpk:pt-0"
           messageRenderer="cpk:break-words"
-          toolbar="cpk:hidden"
+          toolbar="geoagent-message-toolbar cpk:visible"
+          copyButton={{ title: copyLabel }}
         />
       ) : entry.role === 'assistant' && entry.markdown ? (
         <CopilotChatAssistantMessage
           message={{ id: entry.id, role: 'assistant', content: entry.content }}
           markdownRenderer={AssistantMarkdown}
           toolCallsView={() => null}
-          toolbarVisible={false}
+          toolbar="geoagent-message-toolbar"
+          copyButton={{ title: copyLabel }}
         />
       ) : (
         <div className="text-[13px] break-words whitespace-pre-wrap">{entry.content}</div>
@@ -413,7 +415,12 @@ export function GeoAgentPanel({
       setPrompt(textarea.value);
       return;
     }
-    // CopilotKit 处理发送和 Shift+Enter。保留 Alt/Meta+Enter 的浏览器默认行为。
+    // 正在运行时，裸 Enter 保留下一条草稿，取消由停止按钮触发。
+    if (event.key === 'Enter' && busy && !event.shiftKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key === 'Enter' && (event.altKey || event.metaKey)) {
       event.stopPropagation();
       return;
@@ -732,6 +739,7 @@ export function GeoAgentPanel({
             key={entry.id}
             entry={entry}
             roleLabel={core.roleLabel(entry.role)}
+            copyLabel={core.translate('copyMarkdownButton')}
           />
         ))}
       </div>
@@ -742,11 +750,17 @@ export function GeoAgentPanel({
         data-testid="geoagent-form"
         onKeyDownCapture={handlePromptKeyDown}
       >
-        <Label htmlFor="geoagent-panel-prompt">{core.translate('promptLabel')}</Label>
+        <Label htmlFor="geoagent-panel-prompt" className="sr-only">
+          {core.translate('promptLabel')}
+        </Label>
         <CopilotChatInput
+          className="geoagent-copilot-composer"
           value={prompt}
           onChange={setPrompt}
+          isRunning={busy}
           onSubmitMessage={busy || !configured ? undefined : submitPrompt}
+          onStop={() => core.cancelActiveRun()}
+          addMenuButton={() => null}
           textArea={{
             id: 'geoagent-panel-prompt',
             ...{ 'data-testid': 'geoagent-prompt' },
@@ -759,42 +773,12 @@ export function GeoAgentPanel({
                 : core.blockedPromptHint(configured)),
           }}
           sendButton={{
-            ...{ 'data-testid': 'geoagent-send' },
-            'aria-label': core.translate('sendButton'),
-            className: 'geoagent-copilot-send',
+            ...{ 'data-testid': busy ? 'geoagent-cancel' : 'geoagent-send' },
+            'aria-label': core.translate(busy ? 'cancelButton' : 'sendButton'),
+            disabled: busy ? core.isCancelRequested() : !configured || !prompt.trim(),
             title: configured ? undefined : core.sendBlockedHint(),
-            children: core.translate('sendButton'),
           }}
-        >
-          {({ textArea, sendButton }) => (
-            <>
-              {textArea}
-              <div className="geoagent-panel-actions mt-2 flex flex-wrap items-center gap-2">
-                {sendButton}
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid="geoagent-cancel"
-                  disabled={!busy || core.isCancelRequested()}
-                  onClick={() => core.cancelActiveRun()}
-                >
-                  <SquareIcon />
-                  {core.translate('cancelButton')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  data-testid="geoagent-copy"
-                  disabled={entries.length === 0}
-                  onClick={() => void core.copyConversationAsMarkdown()}
-                >
-                  <CopyIcon />
-                  {core.translate('copyMarkdownButton')}
-                </Button>
-              </div>
-            </>
-          )}
-        </CopilotChatInput>
+        />
       </div>
     </div>
   );
