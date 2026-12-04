@@ -6,6 +6,7 @@ import {
   useState,
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
 import {
   CopilotChatAssistantMessage,
@@ -120,6 +121,13 @@ const ConversationEntryView = memo(function ConversationEntryView({
   copyLabel: string;
 }) {
   const RoleIcon = conversationRoleIcons[entry.role];
+  const renderRole = (copyButton?: ReactNode) => (
+    <div className="geoagent-message-role text-muted-foreground mb-0.5 flex items-center gap-1.5 text-[13px] font-extrabold tracking-wide uppercase">
+      {RoleIcon && <RoleIcon aria-hidden="true" size={14} className="shrink-0" />}
+      {roleLabel}
+      {copyButton && <span className="geoagent-message-toolbar inline-flex normal-case">{copyButton}</span>}
+    </div>
+  );
 
   return (
     <div
@@ -127,28 +135,37 @@ const ConversationEntryView = memo(function ConversationEntryView({
       data-role={entry.role}
       className="geoagent-message border-border/70 border-b py-2 last:border-b-0 last:pb-0"
     >
-      <div className="geoagent-message-role text-muted-foreground mb-0.5 flex items-center gap-1.5 text-[13px] font-extrabold tracking-wide uppercase">
-        {RoleIcon && <RoleIcon aria-hidden="true" size={14} className="shrink-0" />}
-        {roleLabel}
-      </div>
       {entry.role === 'user' ? (
         <CopilotChatUserMessage
           message={{ id: entry.id, role: 'user', content: entry.content }}
-          className="cpk:pt-0"
           messageRenderer="cpk:break-words text-[13px]"
-          toolbar="geoagent-message-toolbar cpk:visible"
           copyButton={{ title: copyLabel }}
-        />
+        >
+          {({ copyButton, messageRenderer }) => (
+            <div data-testid="copilot-user-message">
+              {renderRole(copyButton)}
+              <div className="flex justify-end">{messageRenderer}</div>
+            </div>
+          )}
+        </CopilotChatUserMessage>
       ) : entry.role === 'assistant' && entry.markdown ? (
         <CopilotChatAssistantMessage
           message={{ id: entry.id, role: 'assistant', content: entry.content }}
           markdownRenderer={AssistantMarkdown}
-          toolCallsView={() => null}
-          toolbar="geoagent-message-toolbar"
           copyButton={{ title: copyLabel }}
-        />
+        >
+          {({ copyButton, markdownRenderer }) => (
+            <div data-testid="copilot-assistant-message">
+              {renderRole(entry.content.trim() && copyButton)}
+              {markdownRenderer}
+            </div>
+          )}
+        </CopilotChatAssistantMessage>
       ) : (
-        <div className="text-[13px] break-words whitespace-pre-wrap">{entry.content}</div>
+        <>
+          {renderRole()}
+          <div className="text-[13px] break-words whitespace-pre-wrap">{entry.content}</div>
+        </>
       )}
     </div>
   );

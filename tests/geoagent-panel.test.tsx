@@ -314,8 +314,11 @@ describe('GeoAgentPanel conversation flow', () => {
     fireEvent.change(prompt, { target: { value: 'Zoom to Wuhan' } });
     fireEvent.click(screen.getByTestId('geoagent-send'));
     const assistantCopy = await screen.findByTestId('copilot-copy-button');
+    const userCopy = screen.getByTestId('copilot-user-copy-button');
+    expect(assistantCopy.closest('.geoagent-message-role')?.textContent).toContain('assistant');
+    expect(userCopy.closest('.geoagent-message-role')?.textContent).toContain('user');
     fireEvent.click(assistantCopy);
-    fireEvent.click(screen.getByTestId('copilot-user-copy-button'));
+    fireEvent.click(userCopy);
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
     expect(writeText).toHaveBeenNthCalledWith(1, 'Hello answer');
     expect(writeText).toHaveBeenNthCalledWith(2, 'Zoom to Wuhan');
