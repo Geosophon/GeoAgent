@@ -1,10 +1,14 @@
 /* Demo site styling: Tailwind CSS 4 + shadcn/ui design tokens.
    This is the style entry for the demo chrome (homepage + example shells).
    The GeoAgent React panel brings its own stylesheet through the
-   `GeoAgent/react` module; no library panel overrides are needed
-   here because the panel renders directly into the example sidebar. */
+   `GeoAgent/react` module. */
 @import 'tailwindcss';
 @import 'tw-animate-css';
+
+.geoagent-actions,
+.geoagent-panel-actions {
+  justify-content: flex-end;
+}
 
 @custom-variant dark (&:is(.dark *));
 

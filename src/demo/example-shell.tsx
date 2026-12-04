@@ -5,6 +5,8 @@ import { Separator } from '@/demo/components/ui/separator';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
 import { resolveExamplesLocale } from '@/demo/locale';
 
+export const EXAMPLE_PROMPT_PLACEHOLDER = '定位到武汉大学信息学部';
+
 /** GitHub 品牌图标：lucide 已不再提供品牌类图标，这里内联官方 SVG path。 */
 function GithubIcon() {
   return (

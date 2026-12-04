@@ -752,14 +752,15 @@ export function GeoAgentPanel({
           // 运行期间输入框保持可用（Send 仍禁用），焦点不会因 disabled 丢失。
           disabled={!configured}
           placeholder={
-            configured
+            core.options.promptPlaceholder ||
+            (configured
               ? core.translate('promptPlaceholder')
-              : core.blockedPromptHint(configured)
+              : core.blockedPromptHint(configured))
           }
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={handlePromptKeyDown}
         />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="geoagent-panel-actions mt-2 flex flex-wrap items-center gap-2">
           {/* 发送按钮：忙碌、无输入或未配置时禁用；未配置时 title 提示原因。 */}
           <Button
             type="submit"

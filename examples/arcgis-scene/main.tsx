@@ -28,7 +28,7 @@ import { addMvtBuildings } from './mvt-buildings';
 import { GeoAgentCore } from '@/lib/core/GeoAgentCore';
 import { GeoAgentPanel } from '@/react';
 import { waitForArcGISComponent } from '@/lib/core/engines/arcgis-engine';
-import { ExampleShell } from '@/demo/example-shell';
+import { EXAMPLE_PROMPT_PLACEHOLDER, ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
 import { readDemoPlaceSearchConfig, readDemoRoutePlanConfig, readLlmEnvConfig } from '@/demo/env';
@@ -66,6 +66,7 @@ function ArcGISSceneExample() {
       new GeoAgentCore({
         collapsed: false,
         locale,
+        promptPlaceholder: EXAMPLE_PROMPT_PLACEHOLDER,
         defaultBaseUrl: llm.baseUrl,
         defaultApiKey: llm.apiKey,
         defaultModel: llm.model,

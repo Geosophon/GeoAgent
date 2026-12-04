@@ -25,7 +25,7 @@ import GeoJSON from 'ol/format/GeoJSON';
 import { Style, Fill, Stroke, Circle as CircleStyle, Text } from 'ol/style';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
 import { GeoAgentPanel } from '@/react';
-import { ExampleShell } from '@/demo/example-shell';
+import { EXAMPLE_PROMPT_PLACEHOLDER, ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
 import { readDemoPlaceSearchConfig, readDemoRoutePlanConfig, readLlmEnvConfig } from '@/demo/env';
@@ -124,6 +124,7 @@ function OpenLayersExample() {
             map={map}
             title="GeoAgent（OpenLayers）"
             locale={locale}
+            promptPlaceholder={EXAMPLE_PROMPT_PLACEHOLDER}
             collapsed={false}
             showCollapseButton={false}
           defaultBaseUrl={llm.baseUrl}

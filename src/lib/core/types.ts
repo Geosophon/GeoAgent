@@ -34,6 +34,8 @@ export interface GeoAgentProviderConfig {
 
 /** GeoAgent 控件的全部可配置项（缺失项由 GeoAgentCore 构造时填默认值）。 */
 export interface GeoAgentControlOptions {
+  /** 自定义提示词输入框的占位文字。 */
+  promptPlaceholder?: string;
   /** GeoJSON request/body/geometry limits. Defaults: 30s, 10 MiB, 100k features, 1m positions. */
   geoJsonLimits?: GeoJsonLimits;
   /**

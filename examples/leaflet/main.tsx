@@ -16,7 +16,7 @@ import L, { type Map as LeafletMap } from 'leaflet';
 // heatmap 图层（做热力图演示）在 Leaflet 上靠它渲染。
 import { HeatLayer } from 'leaflet.heat';
 import { GeoAgentPanel } from '@/react';
-import { ExampleShell } from '@/demo/example-shell';
+import { EXAMPLE_PROMPT_PLACEHOLDER, ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
 import { readDemoPlaceSearchConfig, readDemoRoutePlanConfig, readLlmEnvConfig } from '@/demo/env';
@@ -80,6 +80,7 @@ function LeafletExample() {
             map={map}
             title="GeoAgent（Leaflet）"
             locale={locale}
+            promptPlaceholder={EXAMPLE_PROMPT_PLACEHOLDER}
             collapsed={false}
             showCollapseButton={false}
           defaultBaseUrl={llm.baseUrl}

@@ -947,9 +947,9 @@ export class GeoAgentControl implements IControl {
     // 运行期间输入框保持可用：用户可以继续编辑下一条消息（Send 仍禁用，
     // busy 时的 Enter 为空操作），焦点也不会因 disabled 而丢失。
     this.ui.prompt.disabled = blocked;
-    this.ui.prompt.placeholder = blocked
-      ? this.core.blockedPromptHint(configured)
-      : this.core.translate('promptPlaceholder');
+    this.ui.prompt.placeholder =
+      this.options.promptPlaceholder ||
+      (blocked ? this.core.blockedPromptHint(configured) : this.core.translate('promptPlaceholder'));
     this.ui.sendButton.disabled =
       state.busy || !this.ui.prompt.value.trim() || blocked;
     if (!blocked) {

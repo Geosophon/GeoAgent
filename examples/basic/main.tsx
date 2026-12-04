@@ -5,7 +5,7 @@ import maplibregl from 'maplibre-gl';
 import { LayerControl } from 'maplibre-gl-layer-control';
 import { MaplibreStarfieldLayer } from '@geoql/maplibre-gl-starfield';
 import { GeoAgentControl } from '@/index';
-import { ExampleShell } from '@/demo/example-shell';
+import { EXAMPLE_PROMPT_PLACEHOLDER, ExampleShell } from '@/demo/example-shell';
 import { applyExamplePageLocale, resolveExamplesLocale } from '@/demo/locale';
 import { HOMEPAGE_I18N } from '@/demo/i18n';
 import { readDemoPlaceSearchConfig, readDemoRoutePlanConfig, readLlmEnvConfig } from '@/demo/env';
@@ -88,6 +88,7 @@ function BasicExample() {
         new GeoAgentControl({
           title: 'GeoAgent（MapLibre GL）',
           locale,
+          promptPlaceholder: EXAMPLE_PROMPT_PLACEHOLDER,
           collapsed: false,
           // 面板高度跟随地图容器：对话区随页面自适应延展，而不是按内容撑开。
           fitPanelHeight: true,

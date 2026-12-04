@@ -181,6 +181,7 @@ export class GeoAgentCore<K extends GeoAgentMapKind = 'maplibre'> {
     this.mapEngineKind = (options.mapEngine?.kind ?? 'maplibre') as K;
     // 逐项补默认值，得到完整、可直接读取的 options（此后 core 内部不再判空）。
     this.options = {
+      promptPlaceholder: options.promptPlaceholder ?? '',
       collapsed: options.collapsed ?? true,
       position: options.position ?? 'top-right',
       title: options.title ?? 'GeoAgent',
