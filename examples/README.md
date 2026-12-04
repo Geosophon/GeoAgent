@@ -1,6 +1,6 @@
 # GeoAgent examples
 
-[简体中文](README.zh-CN.md) · [Project README](../README.md)
+[简体中文](README.zh-CN.md) · [Project README](../README.en.md)
 
 From the repository root, run `pnpm install --frozen-lockfile` and `pnpm dev`, then open [localhost:5173](http://localhost:5173/). Pick a language on the home page to apply it across the examples. Each example uses “定位到武汉大学信息学部” as its empty-input placeholder.
 
@@ -15,6 +15,6 @@ From the repository root, run `pnpm install --frozen-lockfile` and `pnpm dev`, t
 
 The basic example uses `map.addControl()`. The others mount `GeoAgentPanel` beside the map. Leaflet and OpenLayers pass a matching `mapEngine` with the host's SDK namespace. The ArcGIS examples configure `viewKind: 'map'` or `'scene'` and await `waitForArcGISComponent(element)` before binding the component's view.
 
-To run real conversations, enter a compatible model endpoint, model ID, and API key in the panel. Local demos can use the GIS proxies configured through [the environment template](../.env.example). See the [configuration guide](../README.md#configuration-and-data) for static deployments.
+To run real conversations, enter a compatible model endpoint, model ID, and API key in the panel. Local demos can use the GIS proxies configured through [the environment template](../.env.example). See the [configuration guide](../README.en.md#configuration-and-data) for static deployments.
 
 Run `pnpm build:examples` to write the demo site to `dist-examples/`. It uses the `/GeoAgent/` deployment base from [the Vite config](../vite.examples.config.ts).
