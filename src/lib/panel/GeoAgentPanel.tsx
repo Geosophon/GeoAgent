@@ -122,10 +122,24 @@ const ConversationEntryView = memo(function ConversationEntryView({
 }) {
   const RoleIcon = conversationRoleIcons[entry.role];
   const renderRole = (copyButton?: ReactNode) => (
-    <div className="geoagent-message-role text-muted-foreground mb-0.5 flex items-center gap-1.5 text-[13px] font-extrabold tracking-wide uppercase">
+    <div
+      className={cn(
+        'geoagent-message-role text-muted-foreground mb-0.5 flex items-center gap-1.5 text-[13px] font-extrabold tracking-wide uppercase',
+        entry.role === 'user' && 'justify-end',
+      )}
+    >
       {RoleIcon && <RoleIcon aria-hidden="true" size={14} className="shrink-0" />}
       {roleLabel}
-      {copyButton && <span className="geoagent-message-toolbar inline-flex normal-case">{copyButton}</span>}
+      {copyButton && (
+        <span
+          className={cn(
+            'geoagent-message-toolbar inline-flex normal-case',
+            entry.role === 'user' && 'order-first',
+          )}
+        >
+          {copyButton}
+        </span>
+      )}
     </div>
   );
 
