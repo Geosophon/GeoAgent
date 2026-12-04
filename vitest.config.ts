@@ -10,6 +10,7 @@ export default defineConfig({
     },
   },
   test: {
+    server: { deps: { inline: ['@copilotkit/react-core'] } },
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],

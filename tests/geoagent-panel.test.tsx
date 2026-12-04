@@ -143,8 +143,8 @@ describe('GeoAgentPanel configuration flow', () => {
   it('commits the API key on Enter and unlocks the prompt', async () => {
     // The compatible provider also needs a base URL and a model id; seed them
     // so committing the key completes the configuration.
-    sessionStorage.setItem('GeoAgent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
-    sessionStorage.setItem('GeoAgent.model.openai-compatible', 'local-model');
+    sessionStorage.setItem('geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
+    sessionStorage.setItem('geoagent.model.openai-compatible', 'local-model');
     const { map, cleanup } = createMockMap();
     render(<GeoAgentPanel map={map} collapsed={false} />);
 
@@ -160,15 +160,15 @@ describe('GeoAgentPanel configuration flow', () => {
       expect(screen.getByTestId('geoagent-status').textContent).toBe('Ready');
     });
     expect(
-      sessionStorage.getItem('GeoAgent.openai-compatible.api_key'),
+      sessionStorage.getItem('geoagent.openai-compatible.api_key'),
     ).toBe('sk-panel-test');
     expect(prompt.disabled).toBe(false);
     cleanup();
   });
 
   it('keeps the prompt enabled while running and refocuses it after the run', async () => {
-    sessionStorage.setItem('GeoAgent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
-    sessionStorage.setItem('GeoAgent.model.openai-compatible', 'local-model');
+    sessionStorage.setItem('geoagent.baseUrl.openai-compatible', 'https://llm.example.com/v1');
+    sessionStorage.setItem('geoagent.model.openai-compatible', 'local-model');
     const { map, cleanup } = createMockMap();
     render(<GeoAgentPanel map={map} collapsed={false} />);
 
@@ -234,8 +234,9 @@ describe('GeoAgentPanel conversation flow', () => {
   });
 
   it('sends a prompt and renders the streamed assistant answer', async () => {
+    const placeholder = '定位到武汉大学信息学部';
     sessionStorage.setItem(
-      'GeoAgent.baseUrl.anthropic-compatible',
+      'geoagent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     const { map, cleanup } = createMockMap();
@@ -245,11 +246,18 @@ describe('GeoAgentPanel conversation flow', () => {
         collapsed={false}
         defaultProvider="anthropic-compatible"
         apiKeys={{ 'anthropic-compatible': 'sk-test' }}
+        promptPlaceholder={placeholder}
       />,
     );
 
     const prompt = screen.getByTestId('geoagent-prompt') as HTMLTextAreaElement;
+    expect(prompt.placeholder).toBe(placeholder);
+    expect(prompt.value).toBe('');
     fireEvent.change(prompt, { target: { value: 'Add a marker' } });
+    prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+    fireEvent.keyDown(prompt, { key: 'Enter', ctrlKey: true });
+    expect(prompt.value).toBe('Add a marker\n');
+    expect(streamMock).not.toHaveBeenCalled();
     fireEvent.keyDown(prompt, { key: 'Enter' });
 
     await waitFor(() => {
@@ -259,6 +267,9 @@ describe('GeoAgentPanel conversation flow', () => {
       ).toBe(true);
     });
     expect(streamMock).toHaveBeenCalledTimes(1);
+    expect(prompt.value).toBe('');
+    expect(screen.getByTestId('copilot-user-message').textContent).toContain('Add a marker');
+    expect(screen.getByTestId('copilot-assistant-message').textContent).toContain('Hello answer');
     const roles = screen
       .getAllByTestId('geoagent-entry')
       .map((el) => el.getAttribute('data-role'));
@@ -274,7 +285,7 @@ describe('GeoAgentPanel conversation flow', () => {
       value: { writeText },
     });
     sessionStorage.setItem(
-      'GeoAgent.baseUrl.anthropic-compatible',
+      'geoagent.baseUrl.anthropic-compatible',
       'https://gateway.example.com',
     );
     const { map, cleanup } = createMockMap();
@@ -338,7 +349,7 @@ describe('GeoAgentPanel conversation flow', () => {
     cleanup();
     core.commitApiKey('sk-later');
     expect(
-      sessionStorage.getItem('GeoAgent.openai-compatible.api_key'),
+      sessionStorage.getItem('geoagent.openai-compatible.api_key'),
     ).toBe('sk-later');
     core.dispose();
   });

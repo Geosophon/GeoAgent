@@ -13,8 +13,8 @@ shadcn cards and a language selector, and every example page shares the
 GitHub link) with the map-specific logic kept verbatim per page. Shared demo
 modules live in `src/demo/` (`demo.css`, `locale.ts`, `i18n.ts`, and the shadcn
 components under `src/demo/components/ui/`). The npm library itself ships the
-headless `GeoAgentCore` plus both the vanilla control and the shadcn/ui React
-panel.
+headless `GeoAgentCore` plus a vanilla control and a React panel with
+CopilotKit chat components.
 
 The MapLibre GL basic example mounts a floating `GeoAgentControl` on the map.
 The other examples render `<GeoAgentPanel>` in a left sidebar alongside the map.

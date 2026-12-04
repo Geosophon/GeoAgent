@@ -12,7 +12,7 @@ shadcn 卡片与语言切换器，每个示例页共享 `src/demo/example-shell.
 的页壳（返回链接、标题、GitHub 链接），各页的地图逻辑原样保留。共享的演示
 模块集中在 `src/demo/`（`demo.css`、`locale.ts`、`i18n.ts` 以及
 `src/demo/components/ui/` 下的 shadcn 组件）。npm 库本体提供无头
-`GeoAgentCore`，同时保留原生控件与 shadcn/ui React 面板两种 UI。
+`GeoAgentCore`，以及原生控件和使用 CopilotKit 对话组件的 React 面板。
 
 MapLibre GL 基础示例在地图上挂载浮动的 `GeoAgentControl`。其余示例将
 `<GeoAgentPanel>` 渲染到地图左侧的侧栏。Leaflet 和 OpenLayers 通过

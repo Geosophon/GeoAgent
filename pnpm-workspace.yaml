@@ -1,4 +1,6 @@
 allowBuilds:
+  # CopilotKit's Scarf postinstall is for package analytics.
+  '@scarf/scarf': false
   # @arcgis/core transitively ships a vaadin usage-statistics postinstall;
   # keep it disabled (telemetry) — esbuild remains the only build we allow.
   '@vaadin/vaadin-usage-statistics': false

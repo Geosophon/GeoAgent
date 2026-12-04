@@ -32,7 +32,7 @@
 - 可选的会话持久化（`persistConversation`）：会话条目写入 localStorage，刷新页面后恢复（不存任何凭据）
 - 可选的 agent 会话记忆（`persistAgentSession`）：agent 的对话消息经 Strands SDK 快照机制（`takeSnapshot`/`loadSnapshot`）写入 sessionStorage，页面刷新与配置变化重建 agent 后对话上下文不丢
 - 「加载模型」按钮从已配置的 OpenAI/Anthropic 兼容端点拉取模型列表（`/models` 或 `/v1/models`）；React 面板提供下拉选择，原生控件填充建议 combobox
-- 提供无头 `GeoAgentCore`、shadcn/ui 风格的 React `GeoAgentPanel`，以及经典的 React 包装组件与状态 hook
+- 提供无头 `GeoAgentCore`、使用 CopilotKit 对话组件的 React `GeoAgentPanel`，以及经典的 React 包装组件与状态 hook
 - 按引擎划分的工具类层次：共享基类 `GeoAgentTools` 之下有 `MapLibreAgentTools`、`LeafletAgentTools`、`OpenLayersAgentTools`、`ArcGISTools` 四个子类——每个子类只暴露该引擎真正能执行的 Strands 工具，`createGeoAgentTools` 会根据 `mapEngine` 选择正确的子类
 
 ## 安装
@@ -124,12 +124,11 @@ function App() {
 }
 ```
 
-## React 面板（shadcn/ui）
+## React 面板
 
-`GeoAgentPanel` 把整个聊天 UI 渲染为 shadcn/ui + Tailwind CSS 4 风格的
-React 组件（供应商下拉、可折叠设置、对话日志、提示词表单），本项目演示站
-使用的就是它。可以把它渲染到任何位置——侧栏、停靠列或 Portal——并把地图
-交给它；无头核心会自动创建并在卸载时销毁：
+`GeoAgentPanel` 使用 CopilotKit 渲染对话消息和输入区，并用 shadcn/ui
+渲染设置区。对话和地图工具由浏览器中的 `GeoAgentCore` 执行。接入时传入
+地图实例并配置模型即可。
 
 ```tsx
 import { GeoAgentPanel } from "geoagent/react";

@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => ({
         react: resolve(__dirname, 'src/react.ts'),
       },
       name: 'MapLibreGeoAgent',
+      cssFileName: 'geoagent',
       formats: ['es', 'cjs'],
       fileName: (format, entryName) => {
         const ext = format === 'es' ? 'mjs' : 'cjs';
@@ -46,7 +47,7 @@ export default defineConfig(({ mode }) => ({
       },
     },
     rollupOptions: {
-      external: ['react', 'react-dom', 'maplibre-gl'],
+      external: ['react', 'react-dom', 'maplibre-gl', '@copilotkit/react-core/v2'],
       output: {
         globals: {
           react: 'React',

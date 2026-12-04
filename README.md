@@ -33,7 +33,7 @@ core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / S
 - Optional conversation persistence (`persistConversation`): chat entries survive page reloads via localStorage (no credentials are stored)
 - Optional agent session memory (`persistAgentSession`): the Strands agent's messages/state are persisted through the SDK snapshot mechanism (`takeSnapshot`/`loadSnapshot`) into sessionStorage, so the model's conversation context survives page reloads and agent rebuilds on config changes
 - "Load models" button fetches the model list from the configured OpenAI/Anthropic-compatible endpoint (`/models` or `/v1/models`), with a dropdown in the React panel and combobox suggestions in the vanilla control
-- Headless `GeoAgentCore`, a shadcn/ui-styled React `GeoAgentPanel`, plus the classic React wrapper and state hook
+- Headless `GeoAgentCore`, a React `GeoAgentPanel` with CopilotKit chat components, plus the classic React wrapper and state hook
 - Engine-specific tool classes: a shared `GeoAgentTools` base with `MapLibreAgentTools`, `LeafletAgentTools`, `OpenLayersAgentTools`, and `ArcGISTools` subclasses — each exposes only the Strands tools its engine can actually run, and `createGeoAgentTools` picks the right subclass from `mapEngine`
 
 ## Installation
@@ -126,13 +126,11 @@ function App() {
 }
 ```
 
-## React Panel (shadcn/ui)
+## React Panel
 
-`GeoAgentPanel` renders the whole chat UI as React components styled with
-shadcn/ui + Tailwind CSS 4 (provider select, collapsible settings, conversation
-log, prompt form). It is the panel used by the project's demo site. Render it
-anywhere — a sidebar, a docked column, or a portal — and hand it the map; the
-headless core is created and disposed for you:
+`GeoAgentPanel` uses CopilotKit for chat messages and the composer, with
+shadcn/ui for settings. `GeoAgentCore` runs the conversation and map tools in
+the browser, so the panel only needs the map and your model settings.
 
 ```tsx
 import { GeoAgentPanel } from "geoagent/react";

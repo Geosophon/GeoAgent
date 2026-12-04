@@ -8,10 +8,14 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
+  CopilotChatAssistantMessage,
+  CopilotChatInput,
+  CopilotChatUserMessage,
+} from '@copilotkit/react-core/v2';
+import {
   ChevronDownIcon,
   CopyIcon,
   RefreshCwIcon,
-  SendIcon,
   SquareIcon,
   XIcon,
 } from 'lucide-react';
@@ -44,7 +48,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { Textarea } from '../ui/textarea';
 import { cn } from '../ui/utils';
 import { renderMarkdownToSafeHtml } from '../utils/markdown';
 
@@ -79,6 +82,16 @@ function statusVariant(kind: string): ComponentProps<typeof Badge>['variant'] {
   }
 }
 
+function AssistantMarkdown({ content }: { content: string }) {
+  return (
+    <div
+      className="geoagent-md"
+      data-testid="geoagent-entry-markdown"
+      dangerouslySetInnerHTML={{ __html: renderMarkdownToSafeHtml(content) }}
+    />
+  );
+}
+
 /**
  * 单条对话条目视图：显示角色标签与内容。内容可按 markdown 渲染
  * （先经 DOMPurify 消毒）或按纯文本换行展示。
@@ -104,15 +117,21 @@ const ConversationEntryView = memo(function ConversationEntryView({
       <div className="text-muted-foreground mb-0.5 text-[11px] font-extrabold tracking-wide uppercase">
         {roleLabel}
       </div>
-      {entry.markdown ? (
-        // markdown 模式：先渲染再消毒，结果交给 dangerouslySetInnerHTML 是安全的。
-        <div
-          className="geoagent-md"
-          data-testid="geoagent-entry-markdown"
-          dangerouslySetInnerHTML={{ __html: renderMarkdownToSafeHtml(entry.content) }}
+      {entry.role === 'user' ? (
+        <CopilotChatUserMessage
+          message={{ id: entry.id, role: 'user', content: entry.content }}
+          className="cpk:pt-0"
+          messageRenderer="cpk:break-words"
+          toolbar="cpk:hidden"
+        />
+      ) : entry.role === 'assistant' && entry.markdown ? (
+        <CopilotChatAssistantMessage
+          message={{ id: entry.id, role: 'assistant', content: entry.content }}
+          markdownRenderer={AssistantMarkdown}
+          toolCallsView={() => null}
+          toolbarVisible={false}
         />
       ) : (
-        // 纯文本模式：保留换行并允许断词。
         <div className="text-[13px] break-words whitespace-pre-wrap">{entry.content}</div>
       )}
     </div>
@@ -120,7 +139,7 @@ const ConversationEntryView = memo(function ConversationEntryView({
 });
 
 /**
- * GeoAgent 的 React 聊天面板：完全基于 shadcn/ui 组件构建，架在无头
+ * GeoAgent 的 React 聊天面板：使用 CopilotKit 对话组件，架在无头
  * （headless）的 {@link GeoAgentCore} 之上。可渲染到任意位置（侧栏、
  * portal、停靠列）——地图工具接线、provider 持久化与智能体运行生命周期
  * 都由 core 负责。
@@ -155,7 +174,7 @@ export function GeoAgentPanel({
   // 未完成配置时默认展开设置区，方便用户先填 key。
   const [settingsOpen, setSettingsOpen] = useState(() => !core.isConfigured());
   const logRef = useRef<HTMLDivElement>(null);
-  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   // 用 ref 持有 onStateChange 回调，使订阅 effect 无需因回调更新而重新绑定。
   const onStateChangeRef = useRef(onStateChange);
   // 记录上一帧的「已配置」状态，用于识别配置完成的边沿。
@@ -321,28 +340,22 @@ export function GeoAgentPanel({
   const wasBusyRef = useRef(false);
   useEffect(() => {
     if (wasBusyRef.current && !busy && configured) {
+      const textarea = composerRef.current?.querySelector('textarea');
       const active = document.activeElement;
       const editingOtherField =
         !!active &&
         active !== document.body &&
-        active !== promptRef.current &&
+        active !== textarea &&
         /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
       if (!editingOtherField) {
-        promptRef.current?.focus({ preventScroll: true });
+        textarea?.focus({ preventScroll: true });
       }
     }
     wasBusyRef.current = busy;
   }, [busy, configured]);
 
-  /** 提交提示词：空文本或 agent 忙碌时忽略；发出后清空输入框。 */
-  const submitPrompt = (): void => {
-    const text = prompt.trim();
-    if (!text || busy) {
-      return;
-    }
-    // 发送为异步操作，面板不 await，交给 core 内部管理运行状态。
+  const submitPrompt = (text: string): void => {
     void core.sendPrompt(text);
-    setPrompt('');
   };
 
   /**
@@ -387,35 +400,26 @@ export function GeoAgentPanel({
    * - Ctrl+Enter 插入换行；裸 Enter 发送；上下方向键在历史记录间回溯。
    * - isComposing 检查避免中文等 IME 组合输入被误当作回车提交。
    */
-  const handlePromptKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
-    const textarea = promptRef.current;
-    // Ctrl+Enter：在光标处插入换行符，并把新文本同步回受控 state。
-    if (event.key === 'Enter' && event.ctrlKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      if (textarea) {
-        textarea.setRangeText('\n', textarea.selectionStart, textarea.selectionEnd, 'end');
-        setPrompt(textarea.value);
-      }
+  const handlePromptKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const textarea = event.target;
+    if (!(textarea instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing) {
       return;
     }
-    // 裸 Enter（无修饰键、非 IME 组合中）：直接发送提示词。
-    if (
-      event.key === 'Enter' &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.nativeEvent.isComposing
-    ) {
+    // Ctrl+Enter：在光标处插入换行符，并把新文本同步回受控 state。
+    if (event.key === 'Enter' && event.ctrlKey) {
       event.preventDefault();
-      submitPrompt();
+      event.stopPropagation();
+      textarea.setRangeText('\n', textarea.selectionStart, textarea.selectionEnd, 'end');
+      setPrompt(textarea.value);
+      return;
+    }
+    // CopilotKit 处理发送和 Shift+Enter。保留 Alt/Meta+Enter 的浏览器默认行为。
+    if (event.key === 'Enter' && (event.altKey || event.metaKey)) {
+      event.stopPropagation();
       return;
     }
     // 上/下方向键：回溯输入历史（historyUp/historyDown 返回 null 表示到头了）。
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      if (!textarea) {
-        return;
-      }
       const next =
         event.key === 'ArrowUp'
           ? core.historyUp(prompt, textarea.selectionStart, textarea.selectionEnd)
@@ -732,69 +736,66 @@ export function GeoAgentPanel({
         ))}
       </div>
 
-      {/* 提示词表单 */}
-      <form
+      <div
+        ref={composerRef}
         className="shrink-0 border-t px-3 pt-2 pb-2.5"
         data-testid="geoagent-form"
-        onSubmit={(event) => {
-          // 阻止原生表单提交导致的页面刷新，改走 submitPrompt。
-          event.preventDefault();
-          submitPrompt();
-        }}
+        onKeyDownCapture={handlePromptKeyDown}
       >
         <Label htmlFor="geoagent-panel-prompt">{core.translate('promptLabel')}</Label>
-        <Textarea
-          id="geoagent-panel-prompt"
-          ref={promptRef}
-          data-testid="geoagent-prompt"
-          className="mt-1 min-h-16"
+        <CopilotChatInput
           value={prompt}
-          // 运行期间输入框保持可用（Send 仍禁用），焦点不会因 disabled 丢失。
-          disabled={!configured}
-          placeholder={
-            core.options.promptPlaceholder ||
-            (configured
-              ? core.translate('promptPlaceholder')
-              : core.blockedPromptHint(configured))
-          }
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={handlePromptKeyDown}
-        />
-        <div className="geoagent-panel-actions mt-2 flex flex-wrap items-center gap-2">
-          {/* 发送按钮：忙碌、无输入或未配置时禁用；未配置时 title 提示原因。 */}
-          <Button
-            type="submit"
-            data-testid="geoagent-send"
-            disabled={busy || !prompt.trim() || !configured}
-            title={configured ? undefined : core.sendBlockedHint()}
-          >
-            <SendIcon />
-            {core.translate('sendButton')}
-          </Button>
-          {/* 取消按钮：仅在运行中且尚未请求过取消时可用。 */}
-          <Button
-            type="button"
-            variant="secondary"
-            data-testid="geoagent-cancel"
-            disabled={!busy || core.isCancelRequested()}
-            onClick={() => core.cancelActiveRun()}
-          >
-            <SquareIcon />
-            {core.translate('cancelButton')}
-          </Button>
-          {/* 复制按钮：对话为空时禁用；把整段对话复制为 markdown 文本。 */}
-          <Button
-            type="button"
-            variant="secondary"
-            data-testid="geoagent-copy"
-            disabled={entries.length === 0}
-            onClick={() => void core.copyConversationAsMarkdown()}
-          >
-            <CopyIcon />
-            {core.translate('copyMarkdownButton')}
-          </Button>
-        </div>
-      </form>
+          onChange={setPrompt}
+          onSubmitMessage={busy || !configured ? undefined : submitPrompt}
+          textArea={{
+            id: 'geoagent-panel-prompt',
+            ...{ 'data-testid': 'geoagent-prompt' },
+            className: 'geoagent-copilot-textarea',
+            disabled: !configured,
+            placeholder:
+              core.options.promptPlaceholder ||
+              (configured
+                ? core.translate('promptPlaceholder')
+                : core.blockedPromptHint(configured)),
+          }}
+          sendButton={{
+            ...{ 'data-testid': 'geoagent-send' },
+            'aria-label': core.translate('sendButton'),
+            className: 'geoagent-copilot-send',
+            title: configured ? undefined : core.sendBlockedHint(),
+            children: core.translate('sendButton'),
+          }}
+        >
+          {({ textArea, sendButton }) => (
+            <>
+              {textArea}
+              <div className="geoagent-panel-actions mt-2 flex flex-wrap items-center gap-2">
+                {sendButton}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="geoagent-cancel"
+                  disabled={!busy || core.isCancelRequested()}
+                  onClick={() => core.cancelActiveRun()}
+                >
+                  <SquareIcon />
+                  {core.translate('cancelButton')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-testid="geoagent-copy"
+                  disabled={entries.length === 0}
+                  onClick={() => void core.copyConversationAsMarkdown()}
+                >
+                  <CopyIcon />
+                  {core.translate('copyMarkdownButton')}
+                </Button>
+              </div>
+            </>
+          )}
+        </CopilotChatInput>
+      </div>
     </div>
   );
 }
