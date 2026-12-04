@@ -13,8 +13,11 @@ import {
   CopilotChatUserMessage,
 } from '@copilotkit/react-core/v2';
 import {
+  BotIcon,
   ChevronDownIcon,
   RefreshCwIcon,
+  UserRoundIcon,
+  WrenchIcon,
   XIcon,
 } from 'lucide-react';
 import { GeoAgentCore } from '../core/GeoAgentCore';
@@ -90,6 +93,14 @@ function AssistantMarkdown({ content }: { content: string }) {
   );
 }
 
+const conversationRoleIcons = {
+  user: UserRoundIcon,
+  tool: WrenchIcon,
+  assistant: BotIcon,
+  system: null,
+  error: null,
+};
+
 /**
  * 单条对话条目视图：显示角色标签与内容。内容可按 markdown 渲染
  * （先经 DOMPurify 消毒）或按纯文本换行展示。
@@ -108,20 +119,23 @@ const ConversationEntryView = memo(function ConversationEntryView({
   roleLabel: string;
   copyLabel: string;
 }) {
+  const RoleIcon = conversationRoleIcons[entry.role];
+
   return (
     <div
       data-testid="geoagent-entry"
       data-role={entry.role}
       className="geoagent-message border-border/70 border-b py-2 last:border-b-0 last:pb-0"
     >
-      <div className="text-muted-foreground mb-0.5 text-[11px] font-extrabold tracking-wide uppercase">
+      <div className="geoagent-message-role text-muted-foreground mb-0.5 flex items-center gap-1.5 text-[13px] font-extrabold tracking-wide uppercase">
+        {RoleIcon && <RoleIcon aria-hidden="true" size={14} className="shrink-0" />}
         {roleLabel}
       </div>
       {entry.role === 'user' ? (
         <CopilotChatUserMessage
           message={{ id: entry.id, role: 'user', content: entry.content }}
           className="cpk:pt-0"
-          messageRenderer="cpk:break-words"
+          messageRenderer="cpk:break-words text-[13px]"
           toolbar="geoagent-message-toolbar cpk:visible"
           copyButton={{ title: copyLabel }}
         />
