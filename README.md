@@ -1,637 +1,123 @@
 # GeoAgent
 
-**[English](README.md) | [简体中文](README.zh-CN.md)**
+[简体中文](README.zh-CN.md) · [Examples](examples/README.md) · [MIT License](LICENSE)
 
-A browser-only GeoAgent for web maps. The vanilla control implements
-MapLibre's `IControl` interface and embeds a Strands TypeScript agent that can
-inspect and operate on the live map through dedicated browser tools; the same
-core also attaches to Leaflet, OpenLayers, and ArcGIS Maps SDK maps (MapView / SceneView) via compatibility shims.
+GeoAgent adds a map assistant to an existing web map. A Strands TypeScript agent runs in the browser, streams replies from a configured model endpoint, and uses the host map's tools to inspect or update the live view. Use the CopilotKit React sidebar, the native floating control, or `GeoAgentCore` with your own UI.
 
-[![npm version](https://img.shields.io/npm/v/GeoAgent.svg)](https://www.npmjs.com/package/geoagent)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+![GeoAgent React sidebar showing a prompt, two map tool calls, and a marked location on the MapLibre map](docs/agent_react.png)
+
+_The running MapLibre GL React example in Chinese. A simulated model response drove the real camera and marker tools using demonstration coordinates._
+
+## Quick start
+
+Use Node.js 22, as in CI, and the pnpm version pinned in [package.json](package.json).
+
+```bash
+git clone https://gitea.geoportal.cn/AI/webmap-agent.git
+cd webmap-agent
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open [localhost:5173](http://localhost:5173/) and choose an example. In the panel, select a provider, enter its API base URL and model ID, and commit the API key with Enter or by leaving the field. Once the panel shows **Ready**, try “Zoom to [114.36, 30.53] and add a marker.” The example input starts empty with “定位到武汉大学信息学部” as its placeholder.
+
+## Interfaces
+
+| Interface | Use it when |
+| --- | --- |
+| `GeoAgentPanel` | You want a React sidebar. CopilotKit renders the messages and composer, and shadcn/ui renders the settings. |
+| `GeoAgentControl` | You want a collapsible, resizable floating control on the map. `GeoAgentControlReact` mounts that same control from React. |
+| `GeoAgentCore` | You want to own the UI or subscribe directly to conversation and state changes. |
+
+The React sidebar uses 13px text for its messages and input. User messages and their role labels are right-aligned. Each user or assistant message has its own Markdown copy button beside the role label. On pointer devices, it appears on hover or keyboard focus. The round Send button becomes Cancel while a request is running, and the slim transcript scrollbar appears when the pointer enters the panel.
+
+<details>
+<summary>Native MapLibre control</summary>
+
+![GeoAgent native floating control alongside the MapLibre globe](docs/agent_maplibregl.png)
+
+_The running basic example with the floating control expanded._
+
+</details>
 
 ## Architecture
 
-![GeoAgent architecture](docs/architecture.png)
+![GeoAgent architecture showing host UI, browser agent, map tools and engine, browser storage, the model endpoint, and the optional GIS proxy](docs/architecture.svg)
 
-![agent_maplibregl](docs/agent_maplibregl.png)
+1. The UI sends a prompt to [GeoAgentCore](src/lib/core/GeoAgentCore.ts). The core owns model configuration, the active run, cancellation, and streamed conversation updates.
+2. The [Strands agent factory](src/lib/core/agent/agent-factory.ts) sets up the model client and registers the [tools for the selected engine](src/lib/core/tools/tools-factory.ts). Requests go to the configured OpenAI-compatible or Anthropic-compatible endpoint.
+3. [Map tools](src/lib/core/tools/tool-defs.ts) validate arguments and execute in the browser against the host map. Tool results return to the agent. Place search and routing can make additional requests through a configured GIS proxy.
+4. The UI receives state and conversation events from the core. CopilotKit supplies React presentation components. GeoAgent needs no CopilotKit runtime service.
 
-## Features
+## Map capabilities
 
-- Collapsible MapLibre control with a floating chat panel
-- Browser provider UI with OpenAI-compatible and Anthropic-compatible custom endpoints (self-hosted servers, private deployments, and gateways)
-- API keys are saved on commit (Enter or blur) with an inline confirmation; provider errors are shown when a prompt is sent
-- Provider, key, and model settings live in one collapsible section that folds away once configured; built-in providers default to their latest configured model, and the model can still be edited manually
-- Map tools for camera movement, projection, basemaps, markers, GeoJSON, XYZ tiles, layer visibility, opacity, feature queries, screenshots, and layer cleanup
-- Route planning (via the `routePlan` option, dual provider): Tianditu or AMap, with `plan_drive` for driving routes (with turn hints) and `plan_transit` for bus/metro routes; transit routes render in layers — a white-cased alignment line, solid red ride segments, dashed gray-blue walk segments, and numbered station badges (①②③…) — with origin/destination given as place names or "lat,lon" coordinates, drawn as ordinary removable layers
-  - AMap (`provider: 'amap'`, or auto-enabled when only AMap endpoints are set): WGS-84 ↔ GCJ-02 coordinates are converted automatically; transit needs `amapCity` (origin city); browsers cannot call restapi.amap.com directly (CORS), so point `amapDriveUrl`/`amapTransitUrl` at a same-origin proxy (the demo dev server ships `/api/amap/drive` and `/api/amap/transit`, holding `AMAP_SERVER_KEY` server-side; set `VITE_AMAP_ROUTE_PROVIDER=1` and `VITE_AMAP_CITY` in `.env` to switch)
-- Optional MapLibre JavaScript execution tool, disabled by default
-- Destructive layer removal tools gated behind a separate toggle
-- Copy the visible conversation log as Markdown
-- Built-in buffer analysis (`buffer_layer`): buffer a user-added GeoJSON layer by a radius and get the result layer plus its area, on every map engine (@turf/buffer loaded lazily)
-- Multi-step task plans: the agent can create a step-by-step plan (`create_plan`) and update each step's status (`update_plan_step`); the panel renders live progress
-- Optional conversation persistence (`persistConversation`): chat entries survive page reloads via localStorage (no credentials are stored)
-- Optional agent session memory (`persistAgentSession`): the Strands agent's messages/state are persisted through the SDK snapshot mechanism (`takeSnapshot`/`loadSnapshot`) into sessionStorage, so the model's conversation context survives page reloads and agent rebuilds on config changes
-- "Load models" button fetches the model list from the configured OpenAI/Anthropic-compatible endpoint (`/models` or `/v1/models`), with a dropdown in the React panel and combobox suggestions in the vanilla control
-- Headless `GeoAgentCore`, a React `GeoAgentPanel` with CopilotKit chat components, plus the classic React wrapper and state hook
-- Engine-specific tool classes: a shared `GeoAgentTools` base with `MapLibreAgentTools`, `LeafletAgentTools`, `OpenLayersAgentTools`, and `ArcGISTools` subclasses — each exposes only the Strands tools its engine can actually run, and `createGeoAgentTools` picks the right subclass from `mapEngine`
+- **Move and style the map.** Set the camera, add markers or GeoJSON, manage basemaps and layers, query features, and capture screenshots where the engine supports them.
+- **Search and route.** Locate places and draw driving or public transit routes with the configured GIS services.
+- **Analyze and extend.** Use `buffer_layer` for GeoJSON buffer analysis, follow multi-step plans in the panel, or register domain-specific Strands tools with `customTools` and guide their use with `customSystemPrompt`.
 
-## Installation
+Supported hosts include MapLibre GL JS, Mapbox GL JS, Leaflet, OpenLayers, and ArcGIS MapView or SceneView. MapLibre is the default. Pass the matching `mapEngine` for other hosts. Tool availability depends on the engine. See the [examples](examples/README.md) and [engine bindings](src/lib/core/map-binding.ts).
+
+## Embed in an application
+
+Run `pnpm build` and `pnpm pack` in this repository. In your app, use the generated tarball with the local alias `geoagent` used below. Replace the sample path with the tarball path printed by `pnpm pack`.
 
 ```bash
-npm install geoagent maplibre-gl
+pnpm add "geoagent@file:../webmap-agent/GeoAgent-0.6.1.tgz" maplibre-gl@5
 ```
 
-`maplibre-gl` is an **optional** peer dependency: it is the default engine's
-namespace, imported lazily on the first tool call. Leaflet and OpenLayers
-hosts never load it at runtime and can install only what they use (e.g.
-`npm install geoagent leaflet`). Note that most bundlers still statically
-resolve the lazy `import("maplibre-gl")` at build time — if your bundler
-reports it as missing, add it as a dev dependency or mark it external.
+If pnpm reports a blocked `@scarf/scarf` postinstall, set `allowBuilds['@scarf/scarf']` to `false` in the host's `pnpm-workspace.yaml`, as in [this repository](pnpm-workspace.yaml). GeoAgent does not need that analytics script.
 
-## Vanilla Usage
+### React sidebar
 
-```typescript
-import maplibregl from "maplibre-gl";
+With React and React DOM installed, render the panel alongside an initialized MapLibre map. Give the panel's parent a height.
+
+```tsx
+import { GeoAgentPanel } from "geoagent/react";
+import "geoagent/style.css";
+
+<GeoAgentPanel
+  map={map}
+  collapsed={false}
+  showCollapseButton={false}
+  locale="en"
+  promptPlaceholder="Zoom to Wuhan University and add a marker"
+/>;
+```
+
+The panel manages an internally created core. To use an existing core, pass `core={core}` and `map={map}`, and dispose of the core when the host is done with it. See the [complete React example](examples/react/main.tsx).
+
+### Native control or headless core
+
+```ts
 import { GeoAgentControl } from "geoagent";
-import "maplibre-gl/dist/maplibre-gl.css";
 import "geoagent/style.css";
 
-const map = new maplibregl.Map({
-  container: "map",
-  style: "https://tiles.openfreemap.org/styles/liberty",
-  center: [-98.5795, 39.8283],
-  zoom: 3,
-  maxPitch: 85,
-  canvasContextAttributes: { preserveDrawingBuffer: true },
-});
-
-map.on("load", () => {
-  map.addControl(
-    new GeoAgentControl({
-      title: "GeoAgent",
-      collapsed: false,
-    }),
-    "top-left",
-  );
-});
+map.addControl(new GeoAgentControl({ collapsed: false }), "top-left");
 ```
 
-## React Usage
-
-```tsx
-import { useEffect, useRef, useState } from "react";
-import maplibregl, { type Map } from "maplibre-gl";
-import {
-  GeoAgentControlReact,
-  useGeoAgentState,
-} from "geoagent/react";
-import "maplibre-gl/dist/maplibre-gl.css";
-import "geoagent/style.css";
-
-function App() {
-  const mapContainer = useRef<HTMLDivElement>(null);
-  const [map, setMap] = useState<Map | null>(null);
-  const { state, setState } = useGeoAgentState({ collapsed: false });
-
-  useEffect(() => {
-    if (!mapContainer.current) return;
-
-    const mapInstance = new maplibregl.Map({
-      container: mapContainer.current,
-      style: "https://tiles.openfreemap.org/styles/liberty",
-      center: [-98.5795, 39.8283],
-      zoom: 3,
-      canvasContextAttributes: { preserveDrawingBuffer: true },
-    });
-
-    mapInstance.on("load", () => setMap(mapInstance));
-    return () => mapInstance.remove();
-  }, []);
-
-  return (
-    <>
-      <div ref={mapContainer} style={{ width: "100vw", height: "100vh" }} />
-      {map && (
-        <GeoAgentControlReact
-          map={map}
-          title="GeoAgent"
-          collapsed={state.collapsed}
-          position="top-left"
-          onStateChange={setState}
-        />
-      )}
-    </>
-  );
-}
-```
-
-## React Panel
-
-`GeoAgentPanel` uses CopilotKit for chat messages and the composer, with
-shadcn/ui for settings. `GeoAgentCore` runs the conversation and map tools in
-the browser, so the panel only needs the map and your model settings.
-
-```tsx
-import { GeoAgentPanel } from "geoagent/react";
-import "geoagent/style.css";
-
-<GeoAgentPanel map={map} collapsed={false} title="GeoAgent" showCollapseButton={false} />;
-```
-
-For Leaflet/OpenLayers hosts, pass the same `mapEngine` option as the vanilla
-control; the panel attaches to the map on mount and re-attaches when the map
-instance changes. To control the lifecycle yourself, construct a
-`GeoAgentCore` (exported from the main entry), call `core.attach(map)`, and pass
-it via the `core` prop — the panel then never disposes it:
-
-```tsx
-import { GeoAgentCore } from "geoagent";
-import { GeoAgentPanel } from "geoagent/react";
-
-const core = new GeoAgentCore({ title: "GeoAgent", locale: "en" });
-<GeoAgentPanel core={core} map={map} showCollapseButton={false} />;
-```
-
-Notes:
-
-- `GeoAgentPanel` does not include floating positioning or drag-to-resize; it
-  fills its container (default width 390px, override with `width`). The vanilla
-  `GeoAgentControl` still provides the floating, resizable panel.
-- Panel buttons are Send / Cancel / Copy Markdown. `GeoAgentCore`
-  still exposes `clearConversation()` for hosts that want a clear affordance.
-- Styles ship inside the package's single `geoagent/style.css`
-  export: Tailwind utilities compiled without preflight (no global resets leak
-  into your page) and design tokens under `--geoagent-*` prefixed variables.
-- **Breaking change vs earlier releases:** the vendor-direct providers
-  (OpenAI Responses, OpenAI Chat, Anthropic, Google Gemini, Amazon Bedrock)
-  were removed — `GeoAgentProviderId` is now
-  `'openai-compatible' | 'anthropic-compatible'` and the default provider is
-  `openai-compatible`. `GeoAgentState.bedrockRegion` was removed together with
-  Amazon Bedrock, and the package was renamed from `maplibre-gl-geoagent` to
-  `geoagent` — the default `storagePrefix` is now `geoagent`, so
-  previously saved `geoagent.maplibre.*` sessionStorage keys are no longer read
-  (users re-enter their API key once).
-
-## Providers
-
-Supported providers (both are custom endpoints — no vendor-direct credentials
-are built in):
-
-- OpenAI-Compatible (Custom)
-- Anthropic-Compatible (Custom)
-
-Select `OpenAI-Compatible (Custom)` or `Anthropic-Compatible (Custom)`, enter
-the API base URL of the compatible endpoint (for example a local LLM server, a
-private deployment, or a gateway), supply the API key, and enter a model ID.
-OpenAI-compatible endpoints are called with the OpenAI Chat Completions API
-shape (`https://host/v1`); the Anthropic-compatible provider speaks the
-Anthropic Messages API (`https://host`). Vendor-direct providers (OpenAI
-Responses/Chat, Anthropic, Google Gemini, Amazon Bedrock) were removed — point
-the compatible providers at a gateway or proxy instead.
-
-### Saving keys and models
-
-The API key is written to `sessionStorage` only when you commit it (press Enter
-or move focus out of the field), so a half-typed key never flips the status
-badge to "Ready" or get written to storage.
-
-Built-in providers use the latest model configured by the package:
-`claude-opus-4-8` for Anthropic-Compatible. The "Use latest" button resets the
-model field to that configured default without calling a provider model-list
-endpoint. For `OpenAI-Compatible (Custom)`, there is no universal latest model,
-so enter the model ID exposed by that endpoint.
-
-### Deployment defaults (.env)
-
-Host applications can prefill the panel from environment variables so a
-configured deployment works without any panel setup. This repo's demo reads
-three Vite variables from `.env` (exposed through the `LLM_` `envPrefix`):
-
-```env
-LLM_API_URL=https://llm.example.com/v1
-LLM_API_KEY=sk-...
-LLM_API_MODEL=your-model-id
-```
-
-They map to the `defaultBaseUrl` / `defaultApiKey` / `defaultModel` options of
-`GeoAgentPanel` and `GeoAgentCore` (the demo reads them in `src/demo/env.ts` —
-never baked into the published package). Precedence: panel-saved
-`sessionStorage` values win over `apiKeys`, which win over these defaults; the
-panel starts prefilled with them and any committed panel edit persists and
-takes over.
-
-### Language
-
-Set the `locale` option to `'zh-CN'` to render every panel label, status badge,
-button, and runtime message in Chinese; the default `'en'` keeps English. Brand
-names and technical terms stay identical across locales. The examples homepage
-provides a language dropdown that persists the choice in `localStorage`
-(`geoagent.locale`), and every example page follows that choice — see
-`src/demo/locale.ts`.
-
-## Options
-
-| Option                         | Type                                                           | Default               |
-| ------------------------------ | -------------------------------------------------------------- | --------------------- |
-| `collapsed`                    | `boolean`                                                      | `true`                |
-| `position`                     | `'top-left' \| 'top-right' \| 'bottom-left' \| 'bottom-right'` | `'top-right'`         |
-| `title`                        | `string`                                                       | `'GeoAgent'`          |
-| `panelWidth`                   | `number`                                                       | `390`                 |
-| `panelMinWidth`                | `number`                                                       | `320`                 |
-| `panelMaxWidth`                | `number`                                                       | `720`                 |
-| `fitPanelHeight`               | `boolean`                                                      | `false`               |
-| `className`                    | `string`                                                       | `''`                  |
-| `locale`                       | `'en' \| 'zh-CN'`                                              | `'en'`                |
-| `defaultProvider`              | `GeoAgentProviderId`                                           | `'openai-responses'`  |
-| `defaultModel`                 | `string \| Partial<Record<GeoAgentProviderId, string>>`        | provider default      |
-| `storagePrefix`                | `string`  
-| `persistConversation`          | `boolean`                                                      | `false`             |                                                     | `'GeoAgent'` |
-| `persistAgentSession`          | `boolean`                                                      | `false`             |                                                     | `'GeoAgent'` |
-| `apiKeys`                      | `Partial<Record<GeoAgentProviderId, string>>`                  | `undefined`           |
-| `allowCodeExecutionDefault`    | `boolean`                                                      | `true`                |
-| `allowDestructiveToolsDefault` | `boolean`                                                      | `true`                |
-| `showPermissionToggles`        | `boolean`                                                      | `false`               |
-| `basemaps`                     | `Record<string, string \| StyleSpecification>`                 | built-in basemaps     |
-| `routePlan`                     | `RoutePlanOptions`                                             | `undefined`           | `undefined`           |
-| `mapEngine`                    | `GeoAgentMapEngine`                                            | maplibre-gl           |
-
-### Running on Mapbox GL JS
-
-Almost every tool stays on the Style Spec surface `maplibre-gl` and `mapbox-gl`
-share. Four cannot, and naming the engine once is what keeps them honest:
-
-- `add_marker` builds the engine's `Marker` and `Popup` (MapLibre's read
-  `map._camera.transform` and throw on a mapbox-gl map),
-- `set_projection` writes MapLibre `{ type: 'globe' }` and Mapbox `'globe'`,
-- `get_map_state` reads `{ type }` or `{ name }`,
-- `run_maplibre_script` hands user-authored code the engine's own namespace.
-
-```javascript
-import mapboxgl from 'mapbox-gl';
-
-const agent = new GeoAgentControl({
-  mapEngine: { kind: 'mapbox', namespace: mapboxgl },
-});
-
-map.addControl(agent);
-```
-
-`namespace` must be the real library namespace, not a subset: `run_maplibre_script`
-passes the whole object to the script it runs. Omit `mapEngine` and the tools use
-this package's own `maplibre-gl`, exactly as before.
-
-One tool stays MapLibre-only either way: `set_sky` / `clear_sky` call
-`map.setSky`, which mapbox-gl does not have (it draws sky through a style
-layer). It reports that rather than failing silently.
-
-### Running on Leaflet
-
-The same tools also run on a plain [Leaflet](https://leafletjs.com/) map,
-through `LeafletAgentTools` — a subclass of the shared `GeoAgentTools` base
-that `createGeoAgentTools` picks from `mapEngine.kind`. Leaflet has no Style
-Spec, so the subclass drives a compatibility engine (`leaflet-engine.ts`): a
-shim that presents the MapLibre map API on top of a
-real `L.Map` and materializes Style-Spec sources/layers as Leaflet layers
-(GeoJSON/vector layers per Style-Spec layer, tile layers for raster sources,
-per-layer panes for z-order and visibility, an expression evaluator for
-`["get", ...]`/`["step", ...]`/`["match", ...]` filters and paint, and greedy
-pixel-grid clustering for `cluster: true` sources).
-
-```javascript
-import L from 'leaflet';
-import { GeoAgentControl, addGeoAgentToLeafletMap } from 'geoagent';
-import 'geoagent/dist/geoagent.css';
-import 'leaflet/dist/leaflet.css';
-
-const map = L.map('map').setView([39.8283, -98.5795], 4);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '&copy; OpenStreetMap contributors',
-}).addTo(map);
-
-const agent = new GeoAgentControl({
-  mapEngine: { kind: 'leaflet', namespace: L },
-});
-
-// Leaflet has no map.addControl slot for foreign controls, so mount it
-// through the helper — it attaches to Leaflet's corner DOM and returns
-// { remove() } for teardown.
-addGeoAgentToLeafletMap(agent, map, { position: 'topleft' });
-```
-
-What works and what does not, by design:
-
-- Camera (`set_center`, `fly_to`, `zoom_to_bounds`, `get_map_state`), all
-  GeoJSON/raster/marker overlays, layer visibility/opacity, feature queries
-  (`query_rendered_features` does pixel-accurate hit tests), basemap
-  switching (named MapLibre styles resolve to raster tile URLs — vector
-  styles cannot render in Leaflet), and `run_maplibre_script` (user code
-  receives the real `L.Map` as `map` and the Leaflet namespace as `L`, and
-  the tool description tells the model to write Leaflet code — scripts
-  there are Leaflet scripts).
-- Leaflet is 2D-only, and the agent knows it up front: the WebGL-only tools
-  (`set_projection`, `add_terrain`/`clear_terrain`, `set_sky`/`remove_sky`,
-  `add_3d_buildings`, `screenshot_map`) are removed from the tool list on
-  this engine, and the system prompt states the 2D boundary. Calling them
-  through `runCommand` directly still reports unsupported instead of
-  failing silently.
-- A Leaflet host never loads `maplibre-gl` at runtime: the package imports
-  it lazily, only for the default MapLibre engine.
-### Running on OpenLayers
-
-The same tools also run on a plain [OpenLayers](https://openlayers.org/) map,
-through `OpenLayersAgentTools` — a subclass of the shared `GeoAgentTools`
-base. The subclass drives a second compatibility engine
-(`openlayers-engine.ts`): a
-shim that presents the MapLibre map API on top of a real `ol/Map` and
-materializes Style-Spec sources/layers as OpenLayers layers (one
-`VectorLayer` per Style-Spec layer with a style function that evaluates
-fill/line/circle/symbol paint and `["get", ...]`/`["step", ...]`/`["match", ...]`
-filters, `TileLayer` + `XYZ` for raster sources, and greedy pixel-grid
-clustering recomputed on `moveend` for `cluster: true` sources).
-
-The library itself never imports `ol`, so the host assembles a small
-namespace of ol classes once:
-
-```javascript
-import Map from 'ol/Map';
-import View from 'ol/View';
-import Feature from 'ol/Feature';
-import Overlay from 'ol/Overlay';
-import Point from 'ol/geom/Point';
-import TileLayer from 'ol/layer/Tile';
-import VectorLayer from 'ol/layer/Vector';
-import XYZ from 'ol/source/XYZ';
-import VectorSource from 'ol/source/Vector';
-import GeoJSON from 'ol/format/GeoJSON';
-import { Style, Fill, Stroke, Circle as CircleStyle, Text } from 'ol/style';
-import { fromLonLat, toLonLat, transformExtent } from 'ol/proj';
-import { GeoAgentControl, addGeoAgentToOpenLayersMap } from 'geoagent';
-import 'geoagent/dist/geoagent.css';
-import 'ol/ol.css';
-
-const map = new Map({
-  target: 'map',
-  layers: [
-    new TileLayer({
-      source: new XYZ({ url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' }),
-    }),
-  ],
-  view: new View({ center: fromLonLat([-98.5795, 39.8283]), zoom: 4 }),
-});
-
-const agent = new GeoAgentControl({
-  mapEngine: {
-    kind: 'openlayers',
-    namespace: {
-      Feature, Point, Overlay, VectorLayer, TileLayer, VectorSource, XYZ,
-      GeoJSON, Style, Fill, Stroke, CircleStyle, Text,
-      fromLonLat, toLonLat, transformExtent,
-    },
-  },
-});
-
-// OpenLayers has no map.addControl slot for foreign controls, so mount it
-// through the helper — it attaches to the map viewport and returns
-// { remove() } for teardown.
-addGeoAgentToOpenLayersMap(agent, map, { position: 'top-left' });
-```
-
-What works and what does not, by design:
-
-- Camera (`set_center`, `fly_to`, `zoom_to_bounds`, `get_map_state`;
-  bearing maps to the view rotation, pitch is always 0), all
-  GeoJSON/raster/marker overlays (markers become `ol/Overlay` pins with
-  click-to-open popups), layer visibility/opacity, feature queries
-  (`query_rendered_features` does pixel-accurate hit tests, falling back to
-  pure Web Mercator math before the first rendered frame), basemap
-  switching (named MapLibre styles resolve to raster tile URLs), and
-  `run_maplibre_script` (user code receives the real `ol/Map` as `map` and
-  the namespace you supplied as `ol`, and the tool description tells the
-  model to write OpenLayers code — scripts there are OpenLayers scripts).
-- OpenLayers is 2D in this integration, and the agent knows it up front:
-  the WebGL-only tools (`set_projection`, `add_terrain`/`clear_terrain`,
-  `set_sky`/`remove_sky`, `add_3d_buildings`, `screenshot_map`) are removed
-  from the tool list on this engine, and the system prompt states the 2D
-  boundary. Calling them through `runCommand` directly — or asking for
-  `fill-extrusion`/`heatmap` layers or vector tile sources — still reports
-  unsupported instead of failing silently.
-- An OpenLayers host never loads `maplibre-gl` at runtime: the package
-  imports it lazily, only for the default MapLibre engine.
-### Running on the ArcGIS Maps SDK (including @arcgis/map-components)
-
-The same tools also run on an [ArcGIS Maps SDK for JavaScript](https://developers.arcgis.com/javascript/)
-`MapView` (flat 2D) **or** `SceneView` (3D globe) — including the
-[`@arcgis/map-components`](https://developers.arcgis.com/javascript/latest/get-started/npm/#use-map-components)
-web components `<arcgis-map>` / `<arcgis-scene>` — through `ArcGISTools`,
-another subclass of the shared `GeoAgentTools` base. The subclass drives a
-compatibility engine (`arcgis-engine.ts`): a shim that presents the MapLibre
-map API on top of the real view and materializes Style-Spec sources/layers
-as ArcGIS layers (raster XYZ as `WebTileLayer`, GeoJSON as client-side
-`FeatureLayer`s whose graphics carry per-feature symbols evaluated with the
-shared MapLibre-expression engine, and greedy pixel-grid clustering for
-`cluster: true` sources). `change_basemap` with a known ArcGIS basemap name
-(`satellite`, `topo`, `dark-gray`, …) swaps the map's own basemap. The
-`mapEngine.viewKind` option declares which view the host passes: `"map"`
-(the default, MapView) or `"scene"` (SceneView) — the shim adapts its camera
-model per kind (on a scene, zoom goes through the view scale, bearing through
-`camera.heading`, pitch through `camera.tilt`, and markers/feature queries
-position through the view's exact `toScreen` projection), and the system
-prompt describes the right geometry.
-
-The library itself never imports `@arcgis/*`, so the host assembles a small
-namespace of esri classes once:
-
-```javascript
-import WebTileLayer from '@arcgis/core/layers/WebTileLayer';
-import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
-import Graphic from '@arcgis/core/Graphic';
-import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
-import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
-import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
-import TextSymbol from '@arcgis/core/symbols/TextSymbol';
-import PictureMarkerSymbol from '@arcgis/core/symbols/PictureMarkerSymbol';
-import { GeoAgentControl, addGeoAgentToArcGISMap } from 'geoagent';
-import 'geoagent/dist/geoagent.css';
-
-const view = new MapView({
-  container: 'viewDiv',
-  map: new WebMap({ basemap: 'topo' }),
-  center: [-98.5795, 39.8283],
-  zoom: 4,
-});
-
-const agent = new GeoAgentControl({
-  mapEngine: {
-    kind: 'arcgis',
-    // 'map' (MapView, default) or 'scene' (SceneView).
-    viewKind: 'map',
-    namespace: {
-      WebTileLayer, FeatureLayer, Graphic,
-      SimpleFillSymbol, SimpleLineSymbol, SimpleMarkerSymbol, TextSymbol,
-      PictureMarkerSymbol,
-    },
-  },
-});
-
-// ArcGIS has no map.addControl slot for foreign controls, so mount it
-// through the helper — it attaches to the view container and returns
-// { remove() } for teardown.
-addGeoAgentToArcGISMap(agent, view, { position: 'top-left' });
-```
-
-For `@arcgis/map-components`, wait for the element's view with
-`waitForArcGISComponent` (the web components have no `when()` method — the
-element inherits the native `EventTarget.prototype.when(type)`, which is
-unrelated), then pass the element or its `.view`:
-
-```javascript
-import { waitForArcGISComponent } from 'geoagent';
-
-const mapEl = document.querySelector('arcgis-map');
-const view = await waitForArcGISComponent(mapEl);
-addGeoAgentToArcGISMap(agent, mapEl, { position: 'top-left' });
-```
-
-What works and what does not, by design:
-
-- Camera (`set_center`, `fly_to`, `zoom_to_bounds`, `get_map_state`), all
-  GeoJSON/raster/marker overlays (markers become positioned DOM pins with
-  click-to-open popups), layer visibility/opacity, feature queries
-  (`query_rendered_features` does pixel-accurate hit tests), `fit_bounds` (as
-  a best-effort extent fit — ArcGIS `goTo` has no padding/maxZoom contract),
-  basemap switching, and `run_maplibre_script` (user code receives the real
-  view as `map` and the namespace you supplied as `esri`).
-- Per view kind: on a MapView, bearing maps to the view rotation, pitch is
-  always 0, and `set_projection: "globe"` errors; on a SceneView, bearing
-  follows `camera.heading`, pitch follows `camera.tilt`, `get_map_state`
-  reports `projection: "globe"`, `set_projection: "globe"` is a no-op
-  success, and terrain comes from the scene's ground elevation layers (the
-  `raster-dem` tool format is not applicable). Both kinds must be Web
-  Mercator or WGS84; other spatial references are rejected with an
-  actionable error.
-- One capability the other 2D shims lack works here: `screenshot_map` —
-  the view composites itself client-side via `takeScreenshot()` (MapView and
-  SceneView both).
-- The 2D/3D boundary is declared up front: the WebGL-only MapLibre tools
-  (`set_projection`, `add_terrain`/`clear_terrain`, `set_sky`/`remove_sky`,
-  `add_3d_buildings`) are removed from the tool list and the system prompt
-  states the engine's geometry; calling them through `runCommand` directly —
-  or asking for `fill-extrusion`/`heatmap` layers or vector-tile sources —
-  still reports unsupported instead of failing silently.
-- An ArcGIS host never loads `maplibre-gl` at runtime: the package imports
-  it lazily, only for the default MapLibre engine.
-
-
-Access tokens are passed to the browser JavaScript runtime and should be
-short-lived. Do not persist them in page source, notebooks, local storage, or
-session storage. For untrusted users or production deployments, prefer a
-backend proxy.
-
-## Browser Credentials
-
-This package runs model SDKs directly in the browser. API keys entered in the
-panel are stored in `sessionStorage` under the configured `storagePrefix` and
-are sent directly from the page to the selected model provider. Use this for
-local development, trusted internal apps, or apps that intentionally expose a
-browser-compatible credential path.
-
-Host applications can prefill the panel with initial API keys:
-
-```typescript
-new GeoAgentControl({
-  apiKeys: {
-    "openai-compatible": "OPENAI_COMPATIBLE_KEY_VALUE",
-    "anthropic-compatible": "ANTHROPIC_COMPATIBLE_KEY_VALUE",
-  },
-});
-```
-
-Saved `sessionStorage` values take precedence over `apiKeys`. Initial keys are
-kept in browser memory and are not written to storage unless the user edits the
-API key field.
-
-The MapLibre JavaScript tool and layer removal tools are enabled by default.
-Their checkboxes are hidden by default; pass `showPermissionToggles: true` at
-initialization time to let users turn them on or off in the panel. Disable either
-capability at startup with `allowCodeExecutionDefault: false` or
-`allowDestructiveToolsDefault: false`.
-
-## Prompt Examples
-
-```text
-Add a red marker for San Francisco and zoom to it.
-```
-
-```text
-Change the basemap to dark, then get the current map state.
-```
-
-```text
-Add the GeoJSON URL https://raw.githubusercontent.com/plotly/datasets/master/geojson-counties-fips.json as US counties.
-```
-
-```text
-Hide the US counties layer, then show it again.
-```
-
-```text
-What features are visible at the center of the current map?
-```
-
-```text
-Locate Hubei University, then plan a driving route from Hubei University to the Wuhan University Information Campus.
-```
-
-```text
-How do I get from Hubei University to the Wuhan University Information Campus by bus? Where is the transfer?
-```
-
-## API
-
-- `GeoAgentControl` implements MapLibre `IControl`
-- `GeoAgentControlReact` mounts and unmounts the control for React apps
-- `useGeoAgentState` provides a small React state helper
-- Types are exported for control options, state, providers, events, and React props
+For a custom UI, create `new GeoAgentCore(options)`, call `core.attach(map)`, subscribe with `core.onConversation(handler)` and `core.on('statechange', handler)`, and submit with `core.sendPrompt(text)`. See [the public entry point](src/index.ts) and [the core implementation](src/lib/core/GeoAgentCore.ts). Map SDKs are supplied by the host. A bundler may need to resolve the lazy MapLibre import even when the host uses another engine.
+
+## Configuration and data
+
+| Setting | Behavior |
+| --- | --- |
+| Model provider | `openai-compatible` is the default and uses Chat Completions, typically at a base URL ending in `/v1`. `anthropic-compatible` uses Messages, typically with the service origin as the base URL. Use an endpoint that accepts browser requests and supports streaming and tool calling. |
+| Model and credentials | The model ID can be entered manually or selected from the endpoint's model list when available. Runtime configuration reads the active provider's saved settings from `sessionStorage` before host defaults such as `apiKeys`, `defaultApiKey`, `defaultBaseUrl`, and `defaultModel`. |
+| Language and input | `locale` supports `en`, `zh-CN`, and `zh-TW`. `promptPlaceholder` sets the hint for an empty input. |
+| Conversation and session | `persistConversation` saves visible messages to `localStorage`. `persistAgentSession` saves Strands session snapshots to `sessionStorage`. Both default to `false`. |
+| GIS services | `placeSearch` configures place lookup and `routePlan` configures Tianditu or AMap routing. For local demos, set service keys in `.env` using [.env.example](.env.example). |
+| Tool permissions | `allowCodeExecutionDefault` is `false`, while `allowDestructiveToolsDefault` is `true`. Set the latter to `false` to block destructive map tools. Enable `showPermissionToggles` to expose permission controls in the panel. |
+
+The demo can prefill model settings from `LLM_API_URL`, `LLM_API_MODEL`, and `LLM_API_KEY`. These Vite variables are accessible to the browser. Keep shared or privileged credentials on a gateway you control. The local Vite GIS proxies read `TIANDITU_SERVER_KEY` and `AMAP_SERVER_KEY` on the server. Static deployments can supply `VITE_TIANDITU_SEARCH_URL` for place lookup. Route planning in a static host needs its own proxy and `routePlan` configuration.
 
 ## Development
 
 ```bash
-pnpm install
-cp .env.example .env
-pnpm dev
+pnpm lint
+pnpm typecheck:examples
 pnpm test
 pnpm build
 pnpm build:examples
 ```
 
-This repository uses pnpm as its package manager (see the `packageManager`
-field in `package.json`; CI and the Dockerfile install the pinned version).
-
-The demo site (homepage + examples) is a Vite multi-page React app styled
-with shadcn/ui and Tailwind CSS 4; its source lives in `src/demo/` and
-`examples/`. The example pages: `basic`, `react`, `leaflet`,
-`openlayers`, `arcgis-map` (`<arcgis-map>`, MapView 2D), and `arcgis-scene`
-(`<arcgis-scene>`, SceneView 3D). The published library itself stays
-framework-agnostic with its own stylesheet and is not affected by the demo
-stack.
-
-### Request limits, snapshots, and tool outcomes
-
-`geoJsonLimits` configures GeoJSON requests and validation. Defaults are
-`{ timeoutMs: 30000, maxBytes: 10485760, maxFeatures: 100000, maxCoordinates: 1000000 }`.
-The timeout includes body reads; the byte limit applies to the decoded response.
-Feature and position limits apply to remote and inline GeoJSON. Invalid data is
-rejected before modifying the map. Replacement creates the new source and layers
-first; creation failure removes partial resources and preserves the original layer.
-Cancellation does not trigger a fallback request.
-
-`getConversation()` returns an independent array of frozen, readonly entries.
-Updates replace entries; unchanged entries retain stable references. `getState()`
-copies plain objects, arrays, and dates within `data`; opaque SDK/DOM instances
-remain references and must not be mutated through snapshots.
-
-Changing a React panel's `core` refreshes conversation, configuration, status, and
-notes, clears its draft, and unsubscribes from the previous core. Tool logs distinguish
-success, failure, cancellation, and unknown outcomes, with elapsed time and error
-summaries capped at 300 characters. Missing result events never imply success.
+The library build writes to `dist/`. The demo site builds to `dist-examples/` with the `/GeoAgent/` base configured in [vite.examples.config.ts](vite.examples.config.ts). For the full option definitions, see [GeoAgentControlOptions](src/lib/core/types.ts). For the tool-call lifecycle and prompt policy, see the [design notes](llm-intent-and-map-tools.zh-CN.md).

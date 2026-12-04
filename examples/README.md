@@ -1,170 +1,20 @@
-# Examples
+# GeoAgent examples
 
-**[English](README.md) | [简体中文](README.zh-CN.md)**
+[简体中文](README.zh-CN.md) · [Project README](../README.md)
 
-This directory contains example implementations of `web-geoagent`.
-The examples add `maplibre-gl-layer-control` directly so the published
-GeoAgent library does not depend on that optional UI control.
+From the repository root, run `pnpm install --frozen-lockfile` and `pnpm dev`, then open [localhost:5173](http://localhost:5173/). Pick a language on the home page to apply it across the examples. Each example uses “定位到武汉大学信息学部” as its empty-input placeholder.
 
-The demo site is a Vite multi-page React app styled with
-[shadcn/ui](https://ui.shadcn.com) and Tailwind CSS 4: the homepage renders
-shadcn cards and a language selector, and every example page shares the
-`ExampleShell` chrome from `src/demo/example-shell.tsx` (back link, title,
-GitHub link) with the map-specific logic kept verbatim per page. Shared demo
-modules live in `src/demo/` (`demo.css`, `locale.ts`, `i18n.ts`, and the shadcn
-components under `src/demo/components/ui/`). The npm library itself ships the
-headless `GeoAgentCore` plus a vanilla control and a React panel with
-CopilotKit chat components.
+| Example | Local page | Source |
+| --- | --- | --- |
+| MapLibre GL, native | [Basic](http://localhost:5173/examples/basic/) | [Floating control and globe projection](basic/main.tsx) |
+| MapLibre GL, React | [React](http://localhost:5173/examples/react/) | [CopilotKit sidebar and MapLibre controls](react/main.tsx) |
+| Leaflet | [Leaflet](http://localhost:5173/examples/leaflet/) | [Leaflet engine and React panel](leaflet/main.tsx) |
+| OpenLayers | [OpenLayers](http://localhost:5173/examples/openlayers/) | [OpenLayers engine and React panel](openlayers/main.tsx) |
+| ArcGIS MapView | [ArcGIS map](http://localhost:5173/examples/arcgis-map/) | [Controlled core and sample vector layers](arcgis-map/main.tsx) |
+| ArcGIS SceneView | [ArcGIS scene](http://localhost:5173/examples/arcgis-scene/) | [Controlled core, satellite basemap, and 3D buildings](arcgis-scene/main.tsx) |
 
-The MapLibre GL basic example mounts a floating `GeoAgentControl` on the map.
-The other examples render `<GeoAgentPanel>` in a left sidebar alongside the map.
-Leaflet and OpenLayers specify their engine through the `mapEngine` option.
-Without an engine configuration, `GeoAgentCore` and `GeoAgentPanel` use MapLibre.
-TypeScript checks that the map matches the configured engine or supplied core.
-The ArcGIS examples wait for their web component's view before attaching.
+The basic example uses `map.addControl()`. The others mount `GeoAgentPanel` beside the map. Leaflet and OpenLayers pass a matching `mapEngine` with the host's SDK namespace. The ArcGIS examples configure `viewKind: 'map'` or `'scene'` and await `waitForArcGISComponent(element)` before binding the component's view.
 
-All demos use the same Tianditu proxy for place and address searches. Set
-`TIANDITU_SERVER_KEY` in the project root's `.env` for the local Vite server.
-For a static deployment, set `VITE_TIANDITU_SEARCH_URL` to the deployed search
-proxy before building the examples.
+To run real conversations, enter a compatible model endpoint, model ID, and API key in the panel. Local demos can use the GIS proxies configured through [the environment template](../.env.example). See the [configuration guide](../README.md#configuration-and-data) for static deployments.
 
-All examples follow the language chosen on the examples homepage: the
-homepage's 中文/English dropdown persists the choice in `localStorage`
-(`geoagent.locale`), and each page passes it to the Agent panel as the
-`locale` option (`src/demo/locale.ts`).
-
-## MapLibre GL Example
-
-The example mounts `GeoAgentControl` with `map.addControl()` after the map loads.
-The floating panel opens in the top-left corner and can be collapsed to the
-map control button. MapLibre calls the control's cleanup when the map is removed.
-The map starts in globe projection at a global initial
-extent (the whole globe in view on load, north-up), with the
-`@geoql/maplibre-gl-starfield` skybox (an ESO Milky Way panorama, CC BY 4.0)
-underneath the basemap; the GlobeControl / the agent's `set_projection` tool
-switch to flat Mercator on demand.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/basic/>.
-
-## ArcGIS Map Example
-
-An [`@arcgis/map-components`](https://developers.arcgis.com/javascript/latest/references/map-components/components/arcgis-map/)
-`<arcgis-map>` web component (a MapView) driven by `ArcGISTools`. The page
-creates a controlled `GeoAgentCore` with
-`mapEngine: { kind: "arcgis", viewKind: "map", namespace }` and, once the
-component's view is ready, seeds a small hand-made GeoJSON (district
-polygons, a bus line, café points) **through the agent's own tool machinery**
-(`tools.runCommand("add_geojson_data", ...)`), so the first prompt already has
-agent-managed layers to query and restyle.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/arcgis-map/>.
-
-Readiness note for `@arcgis/map-components`: the web components have **no
-`when()` method** — the element inherits the modern native
-`EventTarget.prototype.when(type)`, which takes a required event name and has
-nothing to do with view readiness. Await the exported
-`waitForArcGISComponent(element)` instead; it resolves once the element
-exposes its `.view` (via the `arcgisViewReadyChange` event, with a poll
-fallback):
-
-```javascript
-import { waitForArcGISComponent } from 'web-geoagent';
-
-const mapEl = document.querySelector('arcgis-map');
-const view = await waitForArcGISComponent(mapEl);
-addGeoAgentToArcGISMap(agent, mapEl, { position: 'top-left' });
-```
-
-## ArcGIS Scene Example
-
-An `<arcgis-scene>` web component (a SceneView globe with `ground="world-elevation"`)
-starts with an oblique view of the sample tile in Paris. The SDK's
-`VectorTileLayer` loads roads from the OpenFreeMap `{z}/{x}/{y}.pbf` template.
-The nearby zoom-14 tiles supply building footprints that extrude from
-`render_min_height` to `render_height`, with an 8-meter fallback extrusion
-when the height is missing or invalid. Both layers overlay the satellite basemap.
-GeoAgent uses the same `ArcGISTools` with
-`mapEngine: { kind: "arcgis", viewKind: "scene" }`. The shim adapts the camera
-model for the scene — zoom goes through the view scale, bearing through
-`camera.heading`, pitch through `camera.tilt`, and marker positioning uses the
-view's exact `toScreen` projection. `screenshot_map` works here; the system
-prompt describes the globe geometry up front.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/arcgis-scene/>.
-
-## MapLibre GL React Example
-
-The React example renders `<GeoAgentPanel map={map} />` in a left sidebar once
-the map is ready. The panel binds itself to the map and fills the sidebar.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/react/>.
-
-## Leaflet Example
-
-The same agent tools running on a plain [Leaflet](https://leafletjs.com/)
-map. The page passes `mapEngine: { kind: 'leaflet', namespace: L }` to
-`GeoAgentPanel`, which attaches the core to the Leaflet map on mount. See
-the "Running on Leaflet" section in the root README for the supported command
-set.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/leaflet/>.
-
-## OpenLayers Example
-
-The same agent tools running on a plain [OpenLayers](https://openlayers.org/)
-map. It assembles the ol class namespace (`Feature`, `VectorLayer`, `GeoJSON`,
-style classes, projection helpers) and passes
-`mapEngine: { kind: 'openlayers', namespace }` to `GeoAgentPanel`. See the
-"Running on OpenLayers" section in the root README for the supported command
-set.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/openlayers/>.
-
-## OpenLayers Buffer Analysis Example
-
-A complete `customTools` recipe: the page keeps an OpenLayers `Draw`
-(Polygon) interaction and stores the drawn feature as WGS84 GeoJSON; a custom
-`buffer_drawn_feature({ radiusKm })` tool (registered through the
-`customTools` option) buffers that feature with `@turf/buffer`, renders the
-result on a page-owned vector layer, fits the view, and returns
-`{ success, radiusKm, areaKm2, geometryType }` to the agent. The agent-side
-workflow is taught through `customSystemPrompt`. This is the recommended
-pattern for domain-specific analysis tools that stay engine-agnostic.
-
-```bash
-pnpm dev
-```
-
-Open <http://localhost:5173/examples/openlayers-buffer/>.
-
-## Build
-
-```bash
-pnpm build:examples
-```
-
-The built examples are written to `dist-examples`.
+Run `pnpm build:examples` to write the demo site to `dist-examples/`. It uses the `/GeoAgent/` deployment base from [the Vite config](../vite.examples.config.ts).
