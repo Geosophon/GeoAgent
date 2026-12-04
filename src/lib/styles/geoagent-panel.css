@@ -92,6 +92,10 @@
   padding-inline: 0;
 }
 
+.geoagent-copilot-composer .copilotKitInput > div {
+  padding: 0;
+}
+
 .geoagent-copilot-composer .copilotKitInput:focus-within {
   outline: 2px solid var(--geoagent-ring);
   outline-offset: 2px;
